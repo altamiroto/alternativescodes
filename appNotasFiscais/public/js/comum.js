@@ -719,13 +719,19 @@ function abrirArquivo(url, nomePadrao = 'arquivo.pdf') {
   folha.innerHTML = `
     <div class="caixa">
       <p class="titulo">⏳ Preparando o arquivo…</p>
-      <p class="pequeno suave dica oculto">Na tela que abrir, toque em <b>Imprimir</b> (ou em <b>Salvar em Arquivos</b>).
-        Se não aparecer, deslize a lista para cima.</p>
+      <p class="pequeno suave dica oculto"><b>Imprimir:</b> na tela que abrir, toque em <b>Imprimir</b> (impressora com AirPrint).</p>
       <button class="btn primario grande imprimir oculto" type="button">🖨️ Imprimir</button>
+      <p class="pequeno suave dica-salvar oculto"><b>App da impressora (ex.: Brother):</b> salve o PDF, abra-o e toque em
+        compartilhar (<b>⬆︎</b>) → <b>Abrir em…</b> ou no app da impressora.</p>
+      <a class="btn salvar oculto" download>⬇️ Salvar PDF no iPhone</a>
       <button class="btn discreto fechar" type="button">Fechar</button>
     </div>`;
   document.body.appendChild(folha);
-  const fechar = () => folha.remove();
+  const fechar = () => {
+    const salvo = $('.salvar', folha).href;
+    if (salvo.startsWith('blob:')) URL.revokeObjectURL(salvo);
+    folha.remove();
+  };
   $('.fechar', folha).onclick = fechar;
   folha.addEventListener('click', e => { if (e.target === folha) fechar(); });
 
@@ -740,7 +746,11 @@ function abrirArquivo(url, nomePadrao = 'arquivo.pdf') {
       }
       const nome = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(resp.headers.get('Content-Disposition') || '')?.[1];
       const blob = await resp.blob();
-      arquivo = new File([blob], nome ? decodeURIComponent(nome) : nomePadrao, { type: blob.type || 'application/pdf' });
+      const nomeArquivo = nome ? decodeURIComponent(nome) : nomePadrao;
+      // PDF sempre como PDF (tipo e extensão): é o que faz o iPhone oferecer Imprimir e os apps de PDF
+      const ehPdf = /pdf/i.test(blob.type) || /\.pdf$/i.test(nomeArquivo);
+      arquivo = new File([blob], ehPdf && !/\.pdf$/i.test(nomeArquivo) ? `${nomeArquivo}.pdf` : nomeArquivo,
+        { type: ehPdf ? 'application/pdf' : (blob.type || 'application/octet-stream') });
     } catch (err) {
       $('.titulo', folha).textContent = `⚠️ ${err.message || 'Sem conexão. Tente de novo.'}`;
       return;
@@ -754,6 +764,12 @@ function abrirArquivo(url, nomePadrao = 'arquivo.pdf') {
       .catch(err => { if (err.name !== 'AbortError' && err.name !== 'NotAllowedError') aviso('Não foi possível abrir as opções de impressão.', 4000); });
     $('.titulo', folha).textContent = '✅ Arquivo pronto';
     $('.dica', folha).classList.remove('oculto');
+    // Salvar como arquivo: a partir dele o iPhone oferece "Abrir em…" com os apps de impressora
+    const salvar = $('.salvar', folha);
+    salvar.href = URL.createObjectURL(arquivo);
+    salvar.download = arquivo.name;
+    salvar.classList.remove('oculto');
+    $('.dica-salvar', folha).classList.remove('oculto');
     const botao = $('.imprimir', folha);
     botao.classList.remove('oculto');
     botao.onclick = compartilhar; // o iPhone só abre a tela de compartilhar a partir de um toque

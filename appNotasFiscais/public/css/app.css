@@ -439,3 +439,4 @@ input.chave { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .lista-topo { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; }
 .lista-topo #explica-filtro { margin: 0; flex: 1 1 220px; }
 .lista-topo #lista-nova { flex: none; }
+.folha-arquivo .dica-salvar { margin: 6px 0 0; }
