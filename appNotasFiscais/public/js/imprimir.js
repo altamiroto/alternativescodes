@@ -98,7 +98,7 @@ function desenhar() {
   $('#explica-filtro').innerHTML = lote
     ? (imp.lote.impresso
       ? '<span class="aviso ok" style="display:block;margin:0">✅ <b>Etiquetas impressas.</b> As notas continuam aqui. Se precisar, marque e gere o PDF de novo. As notas que você adicionar entram nesta mesma lista.</span>'
-      : 'As notas que você adicionou. Elas continuam aqui depois de imprimir, até você tocar em <b>🧹 Começar lista nova</b>.')
+      : 'As notas que você adicionou. Continuam aqui depois de imprimir, até você começar uma lista nova.')
     : 'Todas as suas outras notas. <b>Marque só as que quiser imprimir.</b>';
   $('#lista-nova').classList.toggle('oculto', !lote || !imp.notas.length);
 
@@ -258,6 +258,12 @@ if (iPhoneInstalado()) {
   $('#pronto .aviso').innerHTML = '<b>✅ PDF gerado!</b> Toque em <b>🖨️ Imprimir</b> e escolha <b>Imprimir</b> (ou <b>Salvar em Arquivos</b>).<br>'
     + '<span class="pequeno">As notas continuam na lista, marcadas como impressas.</span>';
 }
+
+// Menu "＋ Adicionar" do topo: fecha ao tocar fora dele
+document.addEventListener('click', e => {
+  const menu = $('.menu-adicionar');
+  if (menu?.open && !menu.contains(e.target)) menu.open = false;
+});
 
 // "Começar lista nova": esvazia o "Para imprimir agora" (as notas vão para "Notas antigas")
 $('#lista-nova').addEventListener('click', async () => {
