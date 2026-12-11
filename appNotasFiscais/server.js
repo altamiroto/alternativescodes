@@ -167,6 +167,7 @@ const pagina = arquivo => (req, res) => {
 };
 app.get('/', pagina('imprimir.html'));      // tela principal: etiquetas para imprimir
 app.get('/nova', pagina('enviar.html'));   // adicionar nota fiscal
+app.get('/lote', pagina('lote.html'));     // adicionar várias notas (fotos e QR codes)
 app.get('/n/:slug', pagina('nota.html'));
 app.get('/admin', pagina('admin.html'));
 app.get('/instalar', pagina('instalar.html'));
@@ -408,7 +409,8 @@ async function inserirNota(cliente, dados, comentario, usuarioId) {
   }
 }
 
-app.post('/api/notas', limite(60), camposUpload, rota(async (req, res) => {
+// limite folgado: a tela "Adicionar várias" envia uma nota por vez, em sequência
+app.post('/api/notas', limite(300), camposUpload, rota(async (req, res) => {
   const enviados = arquivosDaRequisicao(req);
   try {
     const usuario = await usuarioAtual(req);
