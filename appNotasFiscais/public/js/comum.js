@@ -496,6 +496,34 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
   }
 }
 
+// Bipe de leitura, como num leitor de código de barras. O som só pode ser liberado num toque,
+// por isso é preparado quando a câmera abre (ela sempre abre a partir de um botão).
+let somLeitor = null;
+function prepararBipe() {
+  try {
+    somLeitor ??= new (window.AudioContext || window.webkitAudioContext)();
+    somLeitor.resume?.();
+  } catch { /* sem áudio: fica só a vibração */ }
+}
+// 'ok': um bipe agudo e curto. 'repetida': dois bipes graves (já lida).
+function bipe(tipo = 'ok') {
+  if (!somLeitor) return;
+  const sons = tipo === 'ok' ? [[1750, 0, 0.11]] : [[520, 0, 0.08], [520, 0.13, 0.08]];
+  for (const [frequencia, inicio, duracao] of sons) {
+    const osc = somLeitor.createOscillator(), volume = somLeitor.createGain();
+    const t = somLeitor.currentTime + inicio;
+    osc.type = 'square';
+    osc.frequency.value = frequencia;
+    volume.gain.setValueAtTime(0.0001, t);
+    volume.gain.exponentialRampToValueAtTime(0.18, t + 0.008);
+    volume.gain.setValueAtTime(0.18, t + duracao - 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, t + duracao);
+    osc.connect(volume).connect(somLeitor.destination);
+    osc.start(t);
+    osc.stop(t + duracao + 0.02);
+  }
+}
+
 // Foto do que a câmera está vendo agora (fica guardada junto da nota lida em sequência)
 function fotoDoQuadro(video) {
   return new Promise(resolve => {
@@ -513,6 +541,7 @@ function fotoDoQuadro(video) {
 // entrega cada chave nova (com a foto do momento) e só fecha em "Concluir".
 function abrirLeitorChave(opcoes = {}) {
   const continuo = !!opcoes.continuo;
+  prepararBipe();
   return new Promise(resolve => {
     const tela = document.createElement('div');
     tela.className = continuo ? 'leitor continuo' : 'leitor';
@@ -553,6 +582,7 @@ function abrirLeitorChave(opcoes = {}) {
     };
     // Contínuo: guarda as já lidas nesta sessão da câmera e mostra a contagem no "Concluir"
     const lidas = new Set();
+    const ultima = { chave: null, vista: 0 };
     let pausaAte = 0;
     const avisoTela = (texto, ok) => {
       const a = document.createElement('div');
@@ -563,11 +593,19 @@ function abrirLeitorChave(opcoes = {}) {
     };
     // Devolve true quando a câmera deve parar de procurar
     const achou = chave => {
-      if (!continuo) { navigator.vibrate?.(120); fechar(chave); return true; }
+      if (!continuo) { bipe(); navigator.vibrate?.(120); fechar(chave); return true; }
       if (Date.now() < pausaAte) return false;
       pausaAte = Date.now() + 1500; // tempo de tirar a nota da frente da câmera
-      if (lidas.has(chave)) { avisoTela('Essa nota já foi lida', false); return false; }
+      // a mesma nota que acabou de ser lida ainda está na frente da câmera: fica quieto
+      const agora = Date.now(), aindaNaFrente = chave === ultima.chave && agora - ultima.vista < 5000;
+      ultima.chave = chave;
+      ultima.vista = agora;
+      if (lidas.has(chave)) {
+        if (!aindaNaFrente) { bipe('repetida'); avisoTela('Essa nota já foi lida', false); }
+        return false;
+      }
       lidas.add(chave);
+      bipe();
       navigator.vibrate?.(80);
       avisoTela(`✓ Nota ${Number(chave.slice(25, 34)).toLocaleString('pt-BR')} lida`, true);
       $('.cancelar .texto', tela).textContent = `Concluir (${lidas.size})`;

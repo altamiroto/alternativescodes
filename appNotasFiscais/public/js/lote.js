@@ -11,7 +11,7 @@ const TRILHA = {
   conferir: ['feito', 'feito', '', ''],
   conferindo: ['feito', 'feito', 'ativo', ''],
   repetida: ['feito', 'feito', 'aviso', ''],
-  ja_registrada: ['feito', 'feito', 'aviso', ''],
+  trazida: ['feito', 'feito', 'feito', 'feito'], // já existia: voltou para a lista de impressão
   registrando: ['feito', 'feito', 'ativo', 'ativo'],
   erro: ['feito', 'feito', 'falha', ''],
   parcial: ['feito', 'feito', 'feito', 'aviso'],
@@ -20,14 +20,15 @@ const TRILHA = {
 // Grupo de cada estado (para o resumo e a fita de cima)
 const GRUPO = {
   fila: 'andamento', lendo: 'andamento', conferir: 'andamento', conferindo: 'andamento', registrando: 'andamento',
-  sem_chave: 'atencao', ja_registrada: 'atencao', erro: 'atencao',
-  repetida: 'ignorada', parcial: 'pronta', pronta: 'pronta',
+  sem_chave: 'atencao', erro: 'atencao',
+  repetida: 'ignorada', parcial: 'pronta', pronta: 'pronta', trazida: 'pronta',
 };
 const SELO = {
   fila: 'Na fila', lendo: 'Lendo', conferir: 'Na fila', conferindo: 'Conferindo', registrando: 'Registrando',
-  sem_chave: 'Sem chave', ja_registrada: 'Já registrada', erro: 'Falhou', repetida: 'Repetida',
-  parcial: 'Registrada', pronta: 'Pronta',
+  sem_chave: 'Sem chave', erro: 'Falhou', repetida: 'Repetida',
+  parcial: 'Registrada', pronta: 'Pronta', trazida: 'Na lista',
 };
+const CONCLUIDAS = ['pronta', 'parcial', 'trazida', 'repetida'];
 const MOTIVOS = {
   nao_encontrada: 'a SEFAZ não encontrou a nota',
   erro_busca: 'a SEFAZ não respondeu',
@@ -113,8 +114,13 @@ async function enviarProximo() {
       mudar(item, 'conferindo', 'Conferindo se a nota já está registrada…');
       const r = await api(`/api/chave/${item.chave}`);
       if (r.registros_anteriores?.length) {
-        const ultimo = r.registros_anteriores[0];
-        mudar(item, 'ja_registrada', `Já estava registrada (${fmt.registro(ultimo.id)}, em ${fmt.data(ultimo.created_at)}${ultimo.criado_por_nome ? ` por ${ultimo.criado_por_nome}` : ''}).`);
+        // já existe: não registra de novo, só traz de volta para "Para imprimir agora"
+        const t = await api('/api/impressao/trazer', { json: { chave: item.chave } });
+        item.resultado = t;
+        const quando = `${fmt.registro(t.id)}, em ${fmt.data(t.created_at)}${t.criado_por_nome ? ` por ${t.criado_por_nome}` : ''}`;
+        mudar(item, 'trazida', t.ja_estava
+          ? `Já estava registrada (${quando}) e já está na sua lista de impressão.`
+          : `Já estava registrada (${quando}). Voltou para a sua lista de impressão.`);
         return;
       }
     }
@@ -215,7 +221,7 @@ function mostrarItem(item) {
   $$('.etapas li', li).forEach((e, i) => { e.className = TRILHA[item.estado][i] && `e-${TRILHA[item.estado][i]}`; });
 
   const n = item.resultado?.nota;
-  $('.doc-texto', li).innerHTML = n && (item.estado === 'pronta' || item.estado === 'parcial')
+  $('.doc-texto', li).innerHTML = n && GRUPO[item.estado] === 'pronta'
     ? `<b>${escapar(n.emitente_nome || 'Fornecedor não identificado')}</b> · NF ${escapar(fmt.numero(n.numero))}`
       + `${n.itens?.length ? ` · ${n.itens.length} produto${n.itens.length > 1 ? 's' : ''}` : ''}<br><span>${escapar(item.texto)}</span>`
     : escapar(item.texto);
@@ -232,8 +238,9 @@ function acoes(item) {
           <input type="text" inputmode="numeric" autocomplete="off" placeholder="44 números da chave" aria-label="Chave de acesso">
           <button class="btn pequeno primario" type="submit">Usar esta chave</button>
         </form>${remover}`;
-    case 'ja_registrada':
-      return `<button class="btn pequeno" type="button" data-acao="forcar" data-id="${item.id}">Registrar mesmo assim</button>${remover}`;
+    case 'trazida':
+      return `${item.resultado?.slug ? `<a class="btn pequeno discreto" href="/n/${item.resultado.slug}" target="_blank" rel="noopener">Ver registro</a>` : ''}`
+        + `<button class="btn pequeno discreto" type="button" data-acao="forcar" data-id="${item.id}">Registrar de novo</button>`;
     case 'erro':
       return `<button class="btn pequeno" type="button" data-acao="tentar" data-id="${item.id}">Tentar de novo</button>${remover}`;
     case 'repetida':
@@ -252,7 +259,7 @@ function atualizarResumo() {
   const conta = g => lote.itens.filter(i => GRUPO[i.estado] === g).length;
   const prontas = conta('pronta'), atencao = conta('atencao'), andamento = conta('andamento');
   $('#painel').classList.toggle('oculto', !lote.itens.length);
-  $('#resumo-titulo').textContent = `${prontas} de ${ativos.length} registrada${ativos.length === 1 ? '' : 's'}`;
+  $('#resumo-titulo').textContent = `${prontas} de ${ativos.length} pronta${ativos.length === 1 ? '' : 's'}`;
   $('#resumo-detalhe').textContent = [
     andamento ? `${andamento} em andamento` : '',
     atencao ? `${atencao} precisa${atencao > 1 ? 'm' : ''} de atenção` : '',
@@ -300,11 +307,11 @@ $('#documentos').addEventListener('submit', e => {
 });
 
 $('#btn-limpar').addEventListener('click', () => {
-  for (const item of lote.itens.filter(i => ['pronta', 'parcial', 'repetida'].includes(i.estado))) {
+  for (const item of lote.itens.filter(i => CONCLUIDAS.includes(i.estado))) {
     document.getElementById(`doc-${item.id}`)?.remove();
     if (item.miniatura) URL.revokeObjectURL(item.miniatura);
   }
-  lote.itens = lote.itens.filter(i => !['pronta', 'parcial', 'repetida'].includes(i.estado));
+  lote.itens = lote.itens.filter(i => !CONCLUIDAS.includes(i.estado));
   atualizarResumo();
 });
 

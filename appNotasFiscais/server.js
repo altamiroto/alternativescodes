@@ -632,7 +632,8 @@ async function responderEtiquetas(req, res, quem) {
   if (!ids.length) return erro(res, 400, 'Selecione ao menos uma nota.');
   let { rows } = await db.query(
     `SELECT n.*, u.nome AS criado_por_nome FROM notas n LEFT JOIN usuarios u ON u.id = n.criado_por
-     WHERE n.id = ANY($1::int[]) AND n.deleted_at IS NULL AND ($2::int IS NULL OR n.criado_por = $2)
+     WHERE n.id = ANY($1::int[]) AND n.deleted_at IS NULL
+       AND ($2::int IS NULL OR n.criado_por = $2 OR EXISTS (SELECT 1 FROM usuarios WHERE id = $2 AND n.id = ANY(lote_ids)))
      ORDER BY n.id`, [ids, quem.usuarioId]);
   if (!rows.length) return erro(res, 404, 'Nenhuma nota encontrada.');
   // layout=1 → a nota completa (DANFE), uma por folha. Senão, etiquetas.
@@ -670,6 +671,8 @@ app.get('/api/impressao/notas', rota(async (req, res) => {
   if (req.query.lista === 'agora') {
     params.push(conta.lote_ids);
     where.push(`n.id = ANY($${params.length}::int[])`);
+    // nota de outra pessoa trazida para a lista pela chave também aparece aqui
+    where[1] = `($1::int IS NULL OR n.criado_por = $1 OR n.id = ANY($${params.length}::int[]))`;
   } else {
     if (conta.lote_ids.length) { // "Notas antigas" não repete as da lista atual
       params.push(conta.lote_ids);
@@ -708,6 +711,27 @@ app.get('/api/impressao/notas', rota(async (req, res) => {
 }));
 
 // "Começar lista nova": esvazia o "Para imprimir agora" (as notas continuam em "Notas antigas")
+// Nota que já existe (de qualquer pessoa) volta para "Para imprimir agora" pela chave, sem novo registro
+app.post('/api/impressao/trazer', rota(async (req, res) => {
+  const quem = await quemImprime(req);
+  if (!quem?.usuarioId) return negarImpressao(res);
+  const c = chave.normalizar(req.body?.chave);
+  if (!chave.validar(c)) return erro(res, 400, 'Chave de acesso inválida.');
+  const { rows: [nota] } = await db.query(
+    `SELECT n.*, u.nome AS criado_por_nome FROM notas n LEFT JOIN usuarios u ON u.id = n.criado_por
+     WHERE n.chave = $1 AND n.deleted_at IS NULL ORDER BY n.created_at DESC LIMIT 1`, [c]);
+  if (!nota) return erro(res, 404, 'Nenhuma nota registrada com essa chave.');
+  const { rows: [antes] } = await db.query('SELECT $2::int = ANY(lote_ids) AS ja_estava FROM usuarios WHERE id = $1', [quem.usuarioId, nota.id]);
+  if (!antes.ja_estava) {
+    await db.query('UPDATE usuarios SET lote_ids = lote_ids || $2::int, lote_impresso = FALSE WHERE id = $1', [quem.usuarioId, nota.id]);
+  }
+  await db.auditar(quem.nome, 'trouxe para a lista', nota.id);
+  res.json({
+    id: nota.id, slug: nota.slug, nota: resumoPublico(nota), ja_estava: antes.ja_estava,
+    criado_por_nome: nota.criado_por_nome, created_at: nota.created_at,
+  });
+}));
+
 app.post('/api/impressao/lista-nova', rota(async (req, res) => {
   const quem = await quemImprime(req);
   if (!quem) return negarImpressao(res);
