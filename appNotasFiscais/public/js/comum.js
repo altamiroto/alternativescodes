@@ -202,14 +202,14 @@ function desenhar(fonte, x, y, w, h, larguraMax, graus = 0, paraNumeros = true, 
 
 // Recorta do vídeo a área do quadro guia (o vídeo aparece cortado na tela: object-fit cover), com
 // uma folga em volta: é comum a nota encostar na borda do quadro
-function recortarGuia(video, guia, larguraMax, graus = 0, paraNumeros = true) {
+function recortarGuia(video, guia, larguraMax, graus = 0, paraNumeros = true, ampliarAte = 2) {
   const v = video.getBoundingClientRect(), g = guia.getBoundingClientRect();
   const escala = Math.max(v.width / video.videoWidth, v.height / video.videoHeight);
   const dx = (v.width - video.videoWidth * escala) / 2, dy = (v.height - video.videoHeight * escala) / 2;
   const folgaX = g.width * 0.08, folgaY = g.height * 0.08;
   const x = Math.max(0, (g.left - folgaX - v.left - dx) / escala), y = Math.max(0, (g.top - folgaY - v.top - dy) / escala);
   const w = Math.min(video.videoWidth - x, (g.width + 2 * folgaX) / escala), h = Math.min(video.videoHeight - y, (g.height + 2 * folgaY) / escala);
-  return desenhar(video, x, y, w, h, larguraMax, graus, paraNumeros);
+  return desenhar(video, x, y, w, h, larguraMax, graus, paraNumeros, ampliarAte);
 }
 
 // Preto e branco com limiar local (média da vizinhança): foto escura, com sombra ou reflexo
@@ -291,6 +291,72 @@ const AJUSTES_TRECHO = [
   [24, true, 16, 35], [30, false, 10, 50], [22, false, 6, 70], [26, true, 14, 40],
 ];
 
+// Ajustes para ler a faixa de números colada a um código de barras: [largura, sensibilidade,
+// janela como fração da largura]. Doze leituras diferentes da mesma faixa, para a votação.
+const AJUSTES_FAIXA = [2000, 2400, 2800, 3200].flatMap(largura => [[largura, 10, 60], [largura, 16, 40], [largura, 6, 90]]);
+
+// Onde estão os códigos de barras na foto? Mesmo falhado demais para decodificar, um código tem um
+// padrão claro: muitas mudanças de claro/escuro numa direção e quase nenhuma na outra. Devolve as
+// regiões mais prováveis ({x, y, w, h, deitado}) nas coordenadas da foto, da mais forte para a mais fraca.
+function regioesDeCodigo(img, L, A) {
+  const c = desenhar(img, 0, 0, L, A, 700);
+  const W = c.width, H = c.height, escala = L / W;
+  const px = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const g = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) g[i] = px[i * 4];
+  const resultado = [];
+  for (const deitado of [false, true]) {
+    // força: diferença entre o gradiente "através das barras" e "ao longo das barras"
+    const f = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        const gx = Math.abs(g[i + 1] - g[i - 1]), gy = Math.abs(g[i + W] - g[i - W]);
+        f[i] = Math.max(0, deitado ? gy - gx : gx - gy);
+      }
+    }
+    // média numa janela comprida no sentido do código
+    const rx = Math.round(deitado ? W / 120 : W / 30), ry = Math.round(deitado ? W / 30 : W / 120);
+    const soma = new Float64Array((W + 1) * (H + 1));
+    for (let y = 0; y < H; y++) {
+      let linha = 0;
+      for (let x = 0; x < W; x++) { linha += f[y * W + x]; soma[(y + 1) * (W + 1) + x + 1] = soma[y * (W + 1) + x + 1] + linha; }
+    }
+    const m = new Float32Array(W * H);
+    let maior = 0;
+    for (let y = 0; y < H; y++) {
+      const y0 = Math.max(0, y - ry), y1 = Math.min(H, y + ry + 1);
+      for (let x = 0; x < W; x++) {
+        const x0 = Math.max(0, x - rx), x1 = Math.min(W, x + rx + 1);
+        const v = (soma[y1 * (W + 1) + x1] - soma[y0 * (W + 1) + x1] - soma[y1 * (W + 1) + x0] + soma[y0 * (W + 1) + x0]) / ((y1 - y0) * (x1 - x0));
+        m[y * W + x] = v;
+        if (v > maior) maior = v;
+      }
+    }
+    // manchas acima de 40% do máximo; fica com as compridas no sentido do código
+    const visto = new Uint8Array(W * H), pilha = new Int32Array(W * H);
+    for (let k = 0; k < W * H; k++) {
+      if (visto[k] || m[k] < maior * 0.4) continue;
+      let topo = 0, soma2 = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+      pilha[topo++] = k;
+      visto[k] = 1;
+      while (topo) {
+        const i = pilha[--topo], x = i % W, y = (i - x) / W;
+        soma2 += m[i];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const v of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) {
+          if (v >= 0 && !visto[v] && m[v] >= maior * 0.4) { visto[v] = 1; pilha[topo++] = v; }
+        }
+      }
+      const comprimento = deitado ? y1 - y0 + 1 : x1 - x0 + 1, largura = deitado ? x1 - x0 + 1 : y1 - y0 + 1;
+      if (comprimento >= W * 0.12 && comprimento >= 2 * largura) {
+        resultado.push({ x: x0 * escala, y: y0 * escala, w: (x1 - x0 + 1) * escala, h: (y1 - y0 + 1) * escala, deitado, forca: soma2 });
+      }
+    }
+  }
+  return resultado.sort((a, b) => b.forca - a.forca).slice(0, 4);
+}
+
 // Inclinação da foto, de -30° a 30°: o ângulo em que as linhas de texto e as barras ficam mais
 // alinhadas (os pontos pretos se concentram em poucas linhas e colunas). Em graus, no sentido
 // em que é preciso girar a imagem para endireitar.
@@ -320,6 +386,153 @@ function estimarInclinacao(img, L, A) {
     if (q > maior) { maior = q; melhor = a; }
   }
   return melhor;
+}
+
+// ─── Code 128 tolerante (o código de barras da chave) ─
+// Lê o código de barras da chave mesmo quando o leitor comum falha: impressão térmica com riscos
+// brancos, tinta que engorda as barras, sombra. Lê linha por linha do código com limiar local e
+// bordas com precisão abaixo do pixel, e compara os símbolos pelas distâncias borda a borda do mesmo
+// tipo (barra+espaço), que não mudam com a tinta. Só vale com o código de verificação do Code 128
+// certo E a chave válida (dígitos verificadores, UF, mês, modelo, CNPJ/CPF).
+const C128 = ['212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213', '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132', '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211', '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313', '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331', '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111', '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214', '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111', '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141', '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141', '114131', '311141', '411131', '211412', '211214', '211232']
+  .map(p => [...p].map(Number));
+const C128_SOMAS = C128.map(p => [p[0] + p[1], p[1] + p[2], p[2] + p[3], p[3] + p[4]]);
+const C128_PARADA = [2, 3, 3, 1, 1, 1, 2];
+
+// bordas de uma linha (limiar no meio do mínimo e máximo locais), com posição abaixo do pixel
+function bordasDaLinha(perfil, janela) {
+  const n = perfil.length, bordas = [];
+  for (let x = 0; x + 1 < n; x++) {
+    let mn = 255, mx = 0;
+    for (let k = Math.max(0, x - janela); k <= Math.min(n - 1, x + janela); k++) {
+      if (perfil[k] < mn) mn = perfil[k];
+      if (perfil[k] > mx) mx = perfil[k];
+    }
+    if (mx - mn < 25) continue; // sem contraste: fundo
+    const meio = (mn + mx) / 2, a = perfil[x] - meio, b = perfil[x + 1] - meio;
+    if ((a >= 0) !== (b >= 0)) bordas.push({ p: x + a / (a - b), escuro: b < 0 });
+  }
+  return bordas;
+}
+
+function simboloC128(el) {
+  const m = el.reduce((s, v) => s + v, 0) / 11;
+  const t = [el[0] + el[1], el[1] + el[2], el[2] + el[3], el[3] + el[4]].map(v => v / m);
+  let codigo = -1, dist = Infinity;
+  C128_SOMAS.forEach((p, c) => {
+    const d = Math.abs(t[0] - p[0]) + Math.abs(t[1] - p[1]) + Math.abs(t[2] - p[2]) + Math.abs(t[3] - p[3]);
+    if (d < dist) { dist = d; codigo = c; }
+  });
+  return dist < 2.5 ? codigo : -1;
+}
+
+const paradaC128 = el => {
+  const m = el.reduce((s, v) => s + v, 0) / 13;
+  return el.reduce((d, v, i) => d + Math.abs(v / m - C128_PARADA[i]), 0) < 2.2;
+};
+
+// uma linha do código: procura o início (103 a 105) e lê símbolo a símbolo até a parada
+function linhaC128(perfil, janela, juntarFinos) {
+  const bordas = bordasDaLinha(perfil, janela);
+  const i0 = bordas.findIndex(b => b.escuro);
+  if (i0 < 0) return [];
+  // larg[i]: distância entre bordas seguidas; escuro[i]: se começa uma barra (os trechos sem contraste
+  // são pulados, então a alternância barra/espaço não é garantida pela posição)
+  const larg = [], escuro = [];
+  for (let i = i0; i + 1 < bordas.length; i++) { larg.push(bordas[i + 1].p - bordas[i].p); escuro.push(bordas[i].escuro); }
+  if (juntarFinos) { // risco branco/ponto preto bem mais fino que um módulo: junta com os vizinhos
+    for (let i = 1; i + 1 < larg.length; i++) {
+      const perto = larg.slice(Math.max(0, i - 6), i + 6); // 6 larguras seguidas somam ~11 módulos
+      const modulo = perto.reduce((s, v) => s + v, 0) / (perto.length * 11 / 6);
+      if (larg[i] < modulo * 0.3) {
+        larg.splice(i - 1, 3, larg[i - 1] + larg[i] + larg[i + 1]); escuro.splice(i, 2);
+        i = Math.max(0, i - 2);
+      }
+    }
+  }
+  const achados = [];
+  for (let s = 0; s + 6 <= larg.length; s++) {
+    if (!escuro[s]) continue;
+    const inicio = simboloC128(larg.slice(s, s + 6));
+    if (inicio < 103) continue;
+    const codigos = [inicio];
+    for (let k = s + 6; k + 6 <= larg.length && codigos.length < 60; k += 6) {
+      if (k + 7 <= larg.length && paradaC128(larg.slice(k, k + 7))) { achados.push(codigos); break; }
+      codigos.push(simboloC128(larg.slice(k, k + 6)));
+    }
+  }
+  return achados;
+}
+
+// confere o código de verificação (mod 103) e monta o texto (conjuntos C, B e A)
+function textoC128(codigos) {
+  const dados = codigos.slice(0, -1), verif = codigos[codigos.length - 1];
+  if (codigos.length < 3 || dados.includes(-1) || verif < 0) return null;
+  const soma = dados.reduce((s, c, i) => s + (i ? i * c : c), 0);
+  if (soma % 103 !== verif) return null;
+  let conj = dados[0] === 105 ? 'C' : dados[0] === 104 ? 'B' : 'A', txt = '';
+  for (const c of dados.slice(1)) {
+    if (conj === 'C') { if (c < 100) txt += String(c).padStart(2, '0'); else if (c === 100) conj = 'B'; else if (c === 101) conj = 'A'; }
+    else if (c === 99) conj = 'C';
+    else if (c < 96) txt += String.fromCharCode(c + 32);
+  }
+  return txt;
+}
+
+// cinza: Float32Array W×H (0 = preto, 255 = branco), código na horizontal. Devolve a chave ou null.
+// Combinações [linhas somadas, janela do limiar, juntar riscos finos]: somar linhas vizinhas apaga
+// os riscos e a sujeira; cada combinação acerta símbolos diferentes, e a votação junta tudo.
+const C128_AJUSTES = [[9, 14, false], [5, 14, false], [9, 10, false], [5, 6, true], [9, 6, true], [3, 10, true], [3, 6, false], [5, 10, false]];
+
+function chaveDoCode128(cinza, W, H, rapido = false) {
+  const aceita = t => (Chave.validar(t) && Chave.plausivel(t) ? Chave.normalizar(t) : null);
+  const linhas = [];
+  for (const [somar, janela, juntar] of rapido ? C128_AJUSTES.slice(0, 3) : C128_AJUSTES) {
+    const meio = Math.floor(somar / 2);
+    for (let y = meio; y < H - meio; y += rapido ? 2 : 1) {
+      const perfil = new Float32Array(W);
+      for (let d = -meio; d <= meio; d++) for (let x = 0; x < W; x++) perfil[x] += cinza[(y + d) * W + x] / somar;
+      for (const codigos of linhaC128(perfil, janela, juntar)) {
+        const chave = aceita(textoC128(codigos) || '');
+        if (chave) return chave;
+        linhas.push(codigos);
+      }
+    }
+  }
+  // nenhuma linha inteira: votação símbolo a símbolo entre as linhas do mesmo tamanho
+  const grupos = {};
+  for (const l of linhas) (grupos[l.length] ||= []).push(l);
+  for (const grupo of Object.values(grupos).filter(g => g.length >= 3)) {
+    const voto = grupo[0].map((_, i) => {
+      const conta = {};
+      for (const l of grupo) if (l[i] >= 0) conta[l[i]] = (conta[l[i]] || 0) + 1;
+      const [melhor] = Object.entries(conta).sort((a, b) => b[1] - a[1]);
+      return melhor ? Number(melhor[0]) : -1;
+    });
+    const chave = aceita(textoC128(voto) || '');
+    if (chave) return chave;
+  }
+  return null;
+}
+
+// Recorta uma região de código de barras (em pé ou deitada) de uma imagem e tenta ler a chave
+function chaveNaRegiao(img, r, rapido = false) {
+  for (const graus of r.deitado ? [90, 270] : [0]) {
+    // folga generosa no comprimento: a ponta do código na sombra costuma ficar de fora da região
+    const [x0, y0, x1, y1] = r.deitado
+      ? [r.x - r.w * 0.04, r.y - r.h * 0.4, r.x + r.w * 1.04, r.y + r.h * 1.4]
+      : [r.x - r.w * 0.4, r.y - r.h * 0.04, r.x + r.w * 1.4, r.y + r.h * 1.04];
+    // coordenadas inteiras: recorte em meio pixel reamostra a imagem e borra as barras
+    const x = Math.round(Math.max(0, x0)), y = Math.round(Math.max(0, y0));
+    const w = Math.round(Math.min(img.width, x1)) - x, h = Math.round(Math.min(img.height, y1)) - y;
+    const c = desenhar(img, x, y, w, h, Math.max(w, h), graus, false, 1); // sem ampliar: a ampliação borra as bordas das barras
+    const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+    const cinza = new Float32Array(c.width * c.height);
+    for (let i = 0; i < cinza.length; i++) cinza[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    const chave = chaveDoCode128(cinza, c.width, c.height, rapido);
+    if (chave) return chave;
+  }
+  return null;
 }
 
 // O iPhone não desenha imagens acima de ~16,7 milhões de pixels (fica em branco)
@@ -357,6 +570,84 @@ function paraOriginal(copia, L, A, graus, x, y, w, h) {
   const [a, b] = [ponto(x, y), ponto(x + w, y + h)];
   const x0 = Math.max(0, Math.min(a[0], b[0])), y0 = Math.max(0, Math.min(a[1], b[1]));
   return { x: x0, y: y0, w: Math.min(L, Math.max(a[0], b[0])) - x0, h: Math.min(A, Math.max(a[1], b[1])) - y0, f };
+}
+
+// Apara uma faixa de texto nas pontas: recorta folgado em volta do código de barras e corta onde a
+// tinta começa e termina, para a linha de números ocupar a largura toda (e ser ampliada por igual,
+// seja qual for a largura do código). Bordas compridas e pontos soltos não contam.
+function apararNaLinha(faixa) {
+  const M = 24; // margem branca que o pretoEBranco põe em volta
+  const pb = pretoEBranco(desenhar(faixa, 0, 0, faixa.width, faixa.height, 1200, 0, true, 2), 12, 40);
+  const W = pb.width, H = pb.height;
+  const px = pb.getContext('2d').getImageData(0, 0, W, H).data;
+  let x0 = -1, x1 = -1;
+  for (let x = M; x < W - M; x++) {
+    let tinta = 0;
+    for (let y = M; y < H - M; y++) if (px[(y * W + x) * 4] === 0) tinta++;
+    if (tinta >= 3) { if (x0 < 0) x0 = x; x1 = x; }
+  }
+  if (x0 < 0 || x1 - x0 < 20) return faixa;
+  const escala = faixa.width / (W - 2 * M), folga = faixa.width * 0.03;
+  const a = Math.max(0, (x0 - M) * escala - folga), b = Math.min(faixa.width, (x1 - M) * escala + folga);
+  return desenhar(faixa, a, 0, b - a, faixa.height, Math.max(b - a, faixa.height), 0, false, 1);
+}
+
+// Na imagem da câmera: acha o código de barras (em pé) e devolve a faixa de números logo embaixo dele,
+// sem as barras e aparada nas pontas. null se não houver código de barras à vista.
+function faixaDoCodigo(quadro) {
+  const r = regioesDeCodigo(quadro, quadro.width, quadro.height).find(x => !x.deitado);
+  if (!r) return null;
+  const x = Math.max(0, r.x - r.w * 0.2), y = Math.max(0, r.y + r.h * 0.9);
+  const w = Math.min(quadro.width - x, r.w * 1.6), h = Math.min(quadro.height - y, r.h * 0.55);
+  return w > 40 && h > 8 ? apararNaLinha(desenhar(quadro, x, y, w, h, Math.max(w, h), 0, false, 1)) : null;
+}
+
+const linhaComMaisNumeros = texto => String(texto || '').split('\n')
+  .reduce((melhor, l) => ((l.match(/\d/g) || []).length > (melhor.match(/\d/g) || []).length ? l : melhor), '');
+
+// Várias leituras da mesma linha de números, cada uma com um ou dois erros em lugares diferentes
+// (impressão térmica fraca, sombra): alinha as leituras e fica, em cada posição, com o número da
+// maioria. Onde a maioria é fraca, testa só os números que apareceram de verdade, e aceita apenas se
+// UMA combinação passar em todas as conferências (dígito verificador, UF, mês, modelo e CNPJ/CPF).
+// Recusa se a dúvida for grande, ou se cair em mais de uma posição sem conferência (série, número,
+// código da nota). Devolve a chave ou null.
+
+function votarChave(textos) {
+  const MAPA = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', T: '1', J: '1', Z: '2', A: '4', S: '5', G: '6', B: '8' };
+  const leituras = textos
+    .map(t => String(t || '').toUpperCase().replace(/[A-Z]/g, l => MAPA[l] || '').replace(/\D/g, ''))
+    .filter(d => d.length >= 44 && d.length <= 60);
+  if (leituras.length < 6) return null;
+  const votar = janelas => [...Array(44).keys()].map(i => {
+    const conta = {};
+    for (const j of janelas) conta[j[i]] = (conta[j[i]] || 0) + 1;
+    return Object.entries(conta).sort((a, b) => b[1] - a[1]);
+  });
+  // alinha cada leitura (pelo fim, depois pela janela que mais concorda com a maioria)
+  let janelas = leituras.map(d => d.slice(-44));
+  for (let volta = 0; volta < 2; volta++) {
+    const maioria = votar(janelas).map(c => c[0][0]).join('');
+    janelas = leituras.map(d => {
+      let melhor = d.slice(0, 44), acertos = -1;
+      for (let k = 0; k + 44 <= d.length; k++) {
+        let a = 0;
+        for (let i = 0; i < 44; i++) if (d[k + i] === maioria[i]) a++;
+        if (a > acertos) { acertos = a; melhor = d.slice(k, k + 44); }
+      }
+      return melhor;
+    });
+  }
+  const contagem = votar(janelas);
+  const opcoes = contagem.map(c => (c[0][1] / janelas.length >= 0.6 ? [c[0][0]] : c.filter(([, n]) => n >= 2).map(([d]) => d)));
+  const duvidas = opcoes.map((o, i) => (o.length > 1 ? i : -1)).filter(i => i >= 0);
+  if (duvidas.length > 4 || duvidas.filter(i => i >= 22 && i <= 42).length > 1 || opcoes.some(o => !o.length)) return null;
+  const validas = [];
+  const montar = (i, parcial) => {
+    if (i === 44) { if (Chave.validar(parcial) && Chave.plausivel(parcial)) validas.push(parcial); return; }
+    for (const d of opcoes[i]) montar(i + 1, parcial + d);
+  };
+  montar(0, '');
+  return validas.length === 1 ? validas[0] : null;
 }
 
 // O nº da nota (posições 26 a 34 da chave) aparece em outra linha do que foi lido? (sem contar a
@@ -422,6 +713,12 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
       if ((chave = await barras(base))) return chave;
     }
 
+    // Código de barras que o leitor comum não conseguiu (impressão térmica falhada, tinta, sombra):
+    // acha cada código pela textura e lê com o decodificador tolerante
+    aoAvancar('Lendo os códigos de barras com mais tolerância…');
+    const regioes = regioesDeCodigo(base, LB, AB);
+    for (const r of regioes) if ((chave = chaveNaRegiao(base, r))) return chave;
+
     // Chave lida pelos números só vale com confirmação: lida igual duas vezes, ou com o nº da nota
     // (que está dentro da chave) aparecendo em outro lugar da etiqueta ("NF: 539576"). Em foto de
     // baixa resolução, uma leitura com dois números errados pode fechar o dígito verificador.
@@ -438,6 +735,34 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
     };
     const ocr = await obterLeitorNumeros();
     try {
+      // 1º: os números colados a cada código de barras da foto. A chave vem logo embaixo (ou em cima)
+      // do código, e isso funciona mesmo quando as barras estão falhadas demais para decodificar
+      // (etiqueta de transportadora impressa em impressora térmica, por exemplo).
+      aoAvancar('Lendo os números perto dos códigos de barras…');
+      await ocr.setParameters({ tessedit_pageseg_mode: '7' }); // uma linha só
+      for (const r of regioes) {
+        // a faixa fina logo embaixo e logo em cima do código (só os números, sem as barras),
+        // bem ampliada; código deitado: faixas dos lados, giradas para a linha ficar em pé
+        const faixas = r.deitado
+          ? [[r.x + r.w * 0.9, 90], [r.x + r.w * 0.9, 270], [r.x - r.w * 0.45, 90], [r.x - r.w * 0.45, 270]]
+            .map(([x, graus]) => ({ x, y: r.y - r.h * 0.06, w: r.w * 0.55, h: r.h * 1.12, graus }))
+          : [r.y + r.h * 0.9, r.y - r.h * 0.45].map(y => ({ x: r.x - r.w * 0.2, y, w: r.w * 1.6, h: r.h * 0.55, graus: 0 }));
+        for (const f of faixas) {
+          const x = Math.max(0, f.x), y = Math.max(0, f.y);
+          const w = Math.min(LB - x, f.w), h = Math.min(AB - y, f.h);
+          if (w < 20 || h < 8) continue;
+          const linha = apararNaLinha(desenhar(base, x, y, w, h, Math.max(w, h), f.graus, false, 1));
+          const leituras = [];
+          for (const [largura, sensibilidade, divisor] of AJUSTES_FAIXA) {
+            const { data } = await ocr.recognize(pretoEBranco(desenhar(linha, 0, 0, linha.width, linha.height, largura, 0, true, 6), sensibilidade, Math.round(largura / divisor)));
+            if ((chave = conferir(data.text))) return chave;
+            leituras.push(data.text);
+          }
+          // nenhuma leitura exata repetida: a maioria entre as leituras, conferida pelos dígitos verificadores
+          if ((chave = votarChave(leituras))) return chave;
+        }
+      }
+
       // Para que lado a foto está? Leitura rápida em tamanho pequeno: o lado certo tem mais
       // palavras lidas com confiança. Começa por ele (os outros ficam para depois).
       aoAvancar('Vendo para que lado a foto está…');
@@ -664,16 +989,27 @@ function abrirLeitorChave(opcoes = {}) {
       }
     }
 
-    // Código de barras: alterna o quadro inteiro e o recorte ampliado do quadro guia
+    // Código de barras: alterna o quadro inteiro e o recorte ampliado do quadro guia; no recorte,
+    // se o leitor comum não achar nada, o decodificador tolerante tenta os códigos que estiverem ali
     async function lerCodigo() {
       const leitor = await obterLeitor();
       for (let volta = 0; ativo; volta++) {
         if (!lendoFoto) {
           try {
             const imagem = volta % 2 ? recortarGuia(video, guia, 1600, deitado() ? 270 : 0, false) : video;
+            let lidos = 0;
             for (const c of await leitor.detect(imagem)) {
               const chave = Chave.doCodigo(c.rawValue);
+              lidos++;
               if (chave && achou(chave)) return;
+            }
+            if (imagem !== video && !lidos) {
+              // o quadro guia na resolução da câmera, sem ampliar (a ampliação borra as bordas das barras)
+              const nativo = recortarGuia(video, guia, 4000, deitado() ? 270 : 0, false, 1);
+              for (const r of regioesDeCodigo(nativo, nativo.width, nativo.height).slice(0, 2)) {
+                const chave = chaveNaRegiao(nativo, r, true);
+                if (chave && achou(chave)) return;
+              }
             }
           } catch { /* quadro ainda não pronto */ }
         }
@@ -691,23 +1027,46 @@ function abrirLeitorChave(opcoes = {}) {
         estadoOcr.textContent = 'Leitura dos números indisponível neste aparelho; use o código de barras.';
         return;
       }
-      const recentes = [];
+      // linhas: a linha com mais números de cada leitura do quadro; faixas: leituras da faixa de
+      // números colada ao código de barras. Cada uma tem sua votação (impressão fraca: cada leitura
+      // erra um número diferente, a maioria acerta).
+      const recentes = [], linhas = [], faixas = [];
+      let ajusteFaixa = 0;
+      const recomecar = () => { recentes.length = 0; linhas.length = 0; faixas.length = 0; };
       for (let volta = 0; ativo; volta++) {
         if (!lendoFoto) {
           estadoOcr.textContent = 'Lendo o código de barras e os números…';
           try {
-            const [sensibilidade, janela, largura, tirarBarras] = VARIACOES_OCR[volta % VARIACOES_OCR.length];
+            let chave = null, votada = null;
             // deitado: o celular pode ter virado para um lado ou para o outro (4 tentativas de cada)
             const graus = deitado() ? (Math.floor(volta / 4) % 2 ? 90 : 270) : 0;
-            const { data } = await leitor.recognize(pretoEBranco(recortarGuia(video, guia, largura, graus), sensibilidade, janela, tirarBarras));
-            const chave = Chave.doTexto(data.text);
-            if (chave && recentes.includes(chave)) {
+            const faixa = volta % 2 === 1 && !deitado() ? faixaDoCodigo(recortarGuia(video, guia, 1600, 0, false)) : null;
+            if (faixa) {
+              // a faixa de números logo embaixo do código de barras, revezando os ajustes
+              const [largura, sensibilidade, divisor] = AJUSTES_FAIXA[ajusteFaixa++ % AJUSTES_FAIXA.length];
+              await leitor.setParameters({ tessedit_pageseg_mode: '7' });
+              const { data } = await leitor.recognize(pretoEBranco(desenhar(faixa, 0, 0, faixa.width, faixa.height, largura, 0, true, 6), sensibilidade, Math.round(largura / divisor)));
+              await leitor.setParameters({ tessedit_pageseg_mode: '6' });
+              chave = Chave.doTexto(data.text);
+              faixas.push(data.text);
+              if (faixas.length > 12) faixas.shift();
+              votada = votarChave(faixas);
+            } else {
+              const [sensibilidade, janela, largura, tirarBarras] = VARIACOES_OCR[volta % VARIACOES_OCR.length];
+              const { data } = await leitor.recognize(pretoEBranco(recortarGuia(video, guia, largura, graus), sensibilidade, janela, tirarBarras));
+              chave = Chave.doTexto(data.text);
+              linhas.push(linhaComMaisNumeros(data.text));
+              if (linhas.length > 12) linhas.shift();
+              votada = votarChave(linhas);
+            }
+            if (votada) chave = votada;
+            if (chave && (votada || recentes.includes(chave))) {
               if (achou(chave)) return;
-              recentes.length = 0; // contínuo: começa de novo para a próxima nota
+              recomecar(); // contínuo: começa de novo para a próxima nota
               continue;
             }
             recentes.push(chave);
-            if (recentes.length > VARIACOES_OCR.length) recentes.shift(); // uma volta completa de variações
+            if (recentes.length > 8) recentes.shift();
           } catch { /* quadro ainda não pronto */ }
         }
         await new Promise(r => setTimeout(r, 150));

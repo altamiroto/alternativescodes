@@ -55,3 +55,67 @@ test('chave dentro do QR code (NFC-e e endereços de consulta)', () => {
   assert.strictEqual(Chave.doCodigo('https://exemplo.com/?p=31261011389858000106550020008256691731115808|2'), null); // DV errado
   assert.strictEqual(Chave.doCodigo('AE024290948BR'), null); // código de rastreio
 });
+
+test('votação entre leituras com erros (etiqueta térmica J&T real)', () => {
+  const trecho = fonte.slice(fonte.indexOf('function votarChave'), fonte.indexOf('// O nº da nota (posições 26 a 34'));
+  const votarChave = new Function('Chave', `${trecho}; return votarChave;`)(Chave);
+  const certa = '35261266756916000184551540000023001660458035';
+  // 12 leituras reais da faixa de números da foto (cada uma com 1 a 3 erros)
+  const leituras = [
+    'HT676126675691600018455154U000023001660458036', 'NE5761265756916000184551540000029001660458038',
+    'NE46761266756016000184551540000023001660458036', 'NT46261265756916000184551540000023001660458035',
+    'CT45261265756916300184551540000023001560458038', '61760766916000134551640000029001660454036',
+    '352612657569160001845515400000230016604580361', '45261266756916000182551540000023001560488035',
+    '5261266756916000184561540000029001860458035', '35261265756916000184551540000023001660458036',
+    '35261066756916000184551540000023001660458035', 'CO45261266756016000184551640000023001660458038',
+  ];
+  assert.strictEqual(votarChave(leituras), certa);
+  // poucas leituras, ou todas com o mesmo erro (o dígito verificador não fecha): recusa
+  assert.strictEqual(votarChave(leituras.slice(0, 4)), null);
+  assert.strictEqual(votarChave(Array(8).fill('35261266756916000184551540000023001660458036')), null);
+  // ruído: nada
+  const ruido = Array.from({ length: 10 }, (_, n) => Array.from({ length: 44 }, (_, i) => (i * 7 + n * 3) % 10).join(''));
+  assert.strictEqual(votarChave(ruido), null);
+});
+
+test('Code 128 tolerante: lê a chave de um código de barras gasto e recusa o que não é chave', () => {
+  const trecho = fonte.slice(fonte.indexOf('// ─── Code 128 tolerante'), fonte.indexOf('// Recorta uma região de código de barras'));
+  const chaveDoCode128 = new Function('Chave', `${trecho}; return chaveDoCode128;`)(Chave);
+  const C128 = new Function(`${trecho}; return C128;`)();
+  const certa = '35261266756916000184551540000023001660458035';
+
+  // monta a imagem de um Code 128 (conjunto C) com tinta espalhada, desfoque, riscos brancos e ruído
+  let semente = 7;
+  const aleatorio = () => ((semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const desenhar = (digitos, { modulo = 2.6, tinta = 0.5, riscos = 0.08, borda = false, mexer = c => c } = {}) => {
+    const codigos = [105];
+    for (let i = 0; i < digitos.length; i += 2) codigos.push(Number(digitos.slice(i, i + 2)));
+    codigos.push(codigos.reduce((s, c, i) => s + (i ? i * c : c), 0) % 103);
+    const larguras = [...mexer(codigos).flatMap(c => [...C128[c]]), ...'2331112'].map(Number);
+    const W = Math.ceil((larguras.reduce((s, v) => s + v, 0) + 40) * modulo), H = 60;
+    const barras = []; let x = 20 * modulo;
+    larguras.forEach((l, i) => { if (i % 2 === 0) barras.push([x - tinta / 2, x + l * modulo + tinta / 2]); x += l * modulo; });
+    if (borda) barras.push([3, 5]); // linha da moldura da etiqueta antes do código
+    const cinza = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const falha = aleatorio() < riscos; // linha da cabeça térmica que falhou
+      for (let px = 0; px < W; px++) {
+        let cobre = 0;
+        for (const [a, b] of barras) cobre += Math.max(0, Math.min(px + 1, b) - Math.max(px, a));
+        const tom = 235 - 190 * Math.min(1, cobre) * (falha && aleatorio() < 0.7 ? 0.1 : 1);
+        cinza[y * W + px] = Math.max(0, Math.min(255, tom + (aleatorio() - 0.5) * 30));
+      }
+    }
+    return [cinza, W, H];
+  };
+
+  assert.strictEqual(chaveDoCode128(...desenhar(certa)), certa);
+  assert.strictEqual(chaveDoCode128(...desenhar(certa, { modulo: 2, tinta: 0.8, borda: true })), certa);
+  assert.strictEqual(chaveDoCode128(...desenhar(certa, { riscos: 0.25 })), certa);
+  // dígito de verificação do Code 128 trocado: recusa
+  assert.strictEqual(chaveDoCode128(...desenhar(certa, { mexer: c => c.map((v, i) => (i === c.length - 1 ? (v + 1) % 103 : v)) })), null);
+  // Code 128 válido, mas o número não é chave de NF-e (ex.: nº do pedido): recusa
+  assert.strictEqual(chaveDoCode128(...desenhar('9998833382998290')), null);
+  // chave com o DV da NF-e errado: recusa
+  assert.strictEqual(chaveDoCode128(...desenhar(certa.slice(0, 43) + '6')), null);
+});
