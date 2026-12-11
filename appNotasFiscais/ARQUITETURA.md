@@ -98,6 +98,27 @@ as notas fiscais (NF-e / DANFE) dos produtos em estoque.
 - A API também aceita várias notas num mesmo envio (até 20, agrupando PDF + XML pela chave), mas a
   tela trabalha com uma nota por vez.
 
+### Adicionar várias notas (`/lote`)
+Para quem chega com uma pilha de notas (a maioria com QR code). Entradas:
+- **Escanear em sequência:** câmera aberta que lê um QR code / código de barras atrás do outro, sem
+  fechar; cada nota nova entra na lista com uma foto do momento; a mesma nota de novo é ignorada.
+  "Concluir (N)" fecha.
+- **Escolher fotos** (várias de uma vez) e **Tirar foto** (câmera do celular, resolução cheia).
+- "Compartilhar" do Android com várias fotos cai direto aqui.
+
+Cada documento vira uma linha com a esteira **Foto → Chave → Registro → Nota completa**, o que está
+acontecendo agora e o resultado (fornecedor, nº, produtos). Uma foto é lida por vez (a leitura dos
+números pesa no celular) e um registro por vez, em paralelo com a leitura da próxima. Checagens:
+- chave lida em QR de NFC-e (`?p=`), endereço de consulta (`chNFe=`, `chave=`…) ou código de barras;
+- **mesma nota duas vezes no lote:** registra só a primeira ("repetida");
+- **já registrada antes** (`/api/chave/:chave`): não registra sem confirmação ("Registrar mesmo assim");
+- **foto sem chave:** campo para digitar os 44 números ali mesmo;
+- **falha no envio:** "Tentar de novo";
+- busca no Meu Danfe sem os dados: "Registrada só com a chave" e o motivo.
+A foto vai junto da nota (reduzida a 2000 px; a leitura já foi feita na original). No topo, um resumo
+("7 de 12 registradas · 1 precisa de atenção") e uma fita com um bloquinho por documento.
+As notas entram em "Para imprimir agora", como as adicionadas uma a uma.
+
 ### Página pública (`/n/<código>`)
 Mostra NF-e nº/série, fornecedor, CNPJ, emissão, destinatário, protocolo, chave com código de
 barras e botão copiar, aviso de consulta no Portal da NF-e, PDF/XML, fotos, vídeos, comentário e

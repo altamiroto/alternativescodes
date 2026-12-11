@@ -36,7 +36,11 @@ $('#form-cadastro').addEventListener('submit', async e => {
   try {
     const { usuario } = await api('/api/cadastro', { json: { nome: $('#cad-nome').value, email: $('#cad-email').value } });
     try { localStorage.setItem('nf_usuario', JSON.stringify(usuario)); } catch { /* sem armazenamento */ }
-    // Entrou: vai para "Minhas notas" (a menos que tenha chegado com arquivos do "Compartilhar")
+    // Entrou: volta para onde estava (ex.: "Adicionar várias") ou vai para "Minhas notas"
+    // (a menos que tenha chegado com arquivos do "Compartilhar")
+    let voltar = null;
+    try { voltar = sessionStorage.getItem('nf_voltar'); sessionStorage.removeItem('nf_voltar'); } catch { /* sem armazenamento */ }
+    if (voltar === '/lote') { location.href = '/lote'; return; }
     if (!estado.notaArquivos.length) { location.href = '/'; return; }
     mostrarUsuario(usuario);
     mostrar('envio');

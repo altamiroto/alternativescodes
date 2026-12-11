@@ -62,7 +62,14 @@ const Chave = {
     const qr = /[?&]p=([0-9A-Z]{44})/i.exec(t);
     if (qr && Chave.validar(qr[1])) return Chave.normalizar(qr[1]);
     const c = Chave.normalizar(t);
-    return Chave.validar(c) ? c : null;
+    if (Chave.validar(c)) return c;
+    // QR com endereço de consulta (chNFe=, chave=, nfe=...): a chave está em algum trecho do texto
+    for (const trecho of t.toUpperCase().match(/[0-9A-Z]{44,}/g) || []) {
+      for (let i = 0; i + 44 <= Math.min(trecho.length, 200); i++) {
+        if (Chave.validar(trecho.slice(i, i + 44))) return trecho.slice(i, i + 44);
+      }
+    }
+    return null;
   },
   // Dígitos verificadores do CNPJ (aceita o CNPJ com letras: valor = código do caractere − 48)
   cnpjValido(c) {
@@ -489,14 +496,30 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
   }
 }
 
-function abrirLeitorChave() {
+// Foto do que a câmera está vendo agora (fica guardada junto da nota lida em sequência)
+function fotoDoQuadro(video) {
+  return new Promise(resolve => {
+    if (!video.videoWidth) return resolve(null);
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth;
+    c.height = video.videoHeight;
+    c.getContext('2d').drawImage(video, 0, 0);
+    c.toBlob(b => resolve(b), 'image/jpeg', 0.85);
+  });
+}
+
+// Abre a câmera para ler a chave. Normal: devolve a primeira chave lida e fecha.
+// Contínuo ({ continuo: true, aoLer(chave, foto) }): lê uma nota atrás da outra sem fechar,
+// entrega cada chave nova (com a foto do momento) e só fecha em "Concluir".
+function abrirLeitorChave(opcoes = {}) {
+  const continuo = !!opcoes.continuo;
   return new Promise(resolve => {
     const tela = document.createElement('div');
-    tela.className = 'leitor';
+    tela.className = continuo ? 'leitor continuo' : 'leitor';
     tela.innerHTML = `
       <div class="camera">
         <video playsinline muted autoplay></video>
-        <div class="guia"><span class="rotulo">código de barras e os números embaixo dele</span></div>
+        <div class="guia"><span class="rotulo">${continuo ? 'QR code ou código de barras' : 'código de barras e os números embaixo dele'}</span></div>
         <div class="ferramentas">
           <button type="button" class="virar" title="Ler com o celular deitado"><span class="icone">↻</span> <span class="texto">Virar</span></button>
           <button type="button" class="lanterna oculto"><span class="icone">🔦</span> <span class="texto">Lanterna</span></button>
@@ -504,11 +527,13 @@ function abrirLeitorChave() {
         </div>
       </div>
       <div class="rodape">
-        <p class="instrucao">Aponte a câmera para o <b>código de barras</b> da nota.<br><span class="pequeno">Pode ser também só os <b>números da chave</b>. Deixe dentro do quadro, bem iluminado.</span></p>
+        <p class="instrucao">${continuo
+          ? 'Aponte para o <b>QR code</b> ou o <b>código de barras</b> de cada nota, uma depois da outra.<br><span class="pequeno">Cada nota lida entra na lista. Toque em <b>Concluir</b> quando acabar.</span>'
+          : 'Aponte a câmera para o <b>código de barras</b> da nota.<br><span class="pequeno">Pode ser também só os <b>números da chave</b>. Deixe dentro do quadro, bem iluminado.</span>'}</p>
         <p class="pequeno estado-ocr">Preparando a leitura dos números…</p>
         <div class="botoes">
-          <button class="btn galeria" type="button"><span class="icone">🖼️</span> <span class="texto">Foto da galeria</span></button>
-          <button class="btn cancelar" type="button"><span class="icone">✕</span> <span class="texto">Cancelar</span></button>
+          <button class="btn galeria${continuo ? ' oculto' : ''}" type="button"><span class="icone">🖼️</span> <span class="texto">Foto da galeria</span></button>
+          <button class="btn cancelar" type="button"><span class="icone">${continuo ? '✓' : '✕'}</span> <span class="texto">${continuo ? 'Concluir' : 'Cancelar'}</span></button>
         </div>
         <input type="file" accept="image/*" hidden>
       </div>`;
@@ -526,8 +551,30 @@ function abrirLeitorChave() {
       tela.remove();
       resolve(chave);
     };
-    const achou = chave => { navigator.vibrate?.(120); fechar(chave); };
-    $('.cancelar', tela).onclick = () => fechar(null);
+    // Contínuo: guarda as já lidas nesta sessão da câmera e mostra a contagem no "Concluir"
+    const lidas = new Set();
+    let pausaAte = 0;
+    const avisoTela = (texto, ok) => {
+      const a = document.createElement('div');
+      a.className = `lido${ok ? '' : ' repetido'}`;
+      a.textContent = texto;
+      $('.camera', tela).appendChild(a);
+      setTimeout(() => a.remove(), 1600);
+    };
+    // Devolve true quando a câmera deve parar de procurar
+    const achou = chave => {
+      if (!continuo) { navigator.vibrate?.(120); fechar(chave); return true; }
+      if (Date.now() < pausaAte) return false;
+      pausaAte = Date.now() + 1500; // tempo de tirar a nota da frente da câmera
+      if (lidas.has(chave)) { avisoTela('Essa nota já foi lida', false); return false; }
+      lidas.add(chave);
+      navigator.vibrate?.(80);
+      avisoTela(`✓ Nota ${Number(chave.slice(25, 34)).toLocaleString('pt-BR')} lida`, true);
+      $('.cancelar .texto', tela).textContent = `Concluir (${lidas.size})`;
+      opcoes.aoLer?.(chave, fotoDoQuadro(video));
+      return false;
+    };
+    $('.cancelar', tela).onclick = () => fechar(continuo ? lidas.size : null);
 
     // "Virar": a tela continua em pé e o quadro de leitura deita (celular de lado, código comprido).
     // Se o aparelho girar a tela sozinho (iPhone), o layout deitado já cuida disso.
@@ -588,7 +635,7 @@ function abrirLeitorChave() {
             const imagem = volta % 2 ? recortarGuia(video, guia, 1600, deitado() ? 270 : 0, false) : video;
             for (const c of await leitor.detect(imagem)) {
               const chave = Chave.doCodigo(c.rawValue);
-              if (chave) return achou(chave);
+              if (chave && achou(chave)) return;
             }
           } catch { /* quadro ainda não pronto */ }
         }
@@ -616,7 +663,11 @@ function abrirLeitorChave() {
             const graus = deitado() ? (Math.floor(volta / 4) % 2 ? 90 : 270) : 0;
             const { data } = await leitor.recognize(pretoEBranco(recortarGuia(video, guia, largura, graus), sensibilidade, janela, tirarBarras));
             const chave = Chave.doTexto(data.text);
-            if (chave && recentes.includes(chave)) return achou(chave);
+            if (chave && recentes.includes(chave)) {
+              if (achou(chave)) return;
+              recentes.length = 0; // contínuo: começa de novo para a próxima nota
+              continue;
+            }
             recentes.push(chave);
             if (recentes.length > VARIACOES_OCR.length) recentes.shift(); // uma volta completa de variações
           } catch { /* quadro ainda não pronto */ }

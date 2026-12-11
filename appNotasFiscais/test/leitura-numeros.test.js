@@ -45,3 +45,13 @@ test('confirmação pelo nº da nota escrito em outra linha da etiqueta', () => 
   assert.strictEqual(numeroDaNotaNaFoto(k, [k]), false);                 // a própria linha da chave não conta
   assert.strictEqual(numeroDaNotaNaFoto(k, ['Pedido 5395766']), false);  // número parecido não conta
 });
+
+test('chave dentro do QR code (NFC-e e endereços de consulta)', () => {
+  const k = '31261011389858000106550020008256691731115809';
+  assert.strictEqual(Chave.doCodigo(k), k);
+  assert.strictEqual(Chave.doCodigo(`https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=${k}|2|1|1|ABCDEF`), k);
+  assert.strictEqual(Chave.doCodigo(`https://www.nfe.fazenda.gov.br/portal/consulta.aspx?tipoConsulta=completa&chNFe=${k}`), k);
+  assert.strictEqual(Chave.doCodigo(`http://nfce.sefaz.xx.gov.br/consulta?chave=NFe${k}&nVersao=100`), k);
+  assert.strictEqual(Chave.doCodigo('https://exemplo.com/?p=31261011389858000106550020008256691731115808|2'), null); // DV errado
+  assert.strictEqual(Chave.doCodigo('AE024290948BR'), null); // código de rastreio
+});
