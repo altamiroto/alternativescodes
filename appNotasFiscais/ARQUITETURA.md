@@ -111,7 +111,11 @@ acontecendo agora e o resultado (fornecedor, nº, produtos). Uma foto é lida po
 números pesa no celular) e um registro por vez, em paralelo com a leitura da próxima. Checagens:
 - chave lida em QR de NFC-e (`?p=`), endereço de consulta (`chNFe=`, `chave=`…) ou código de barras;
 - **mesma nota duas vezes no lote:** registra só a primeira ("repetida");
-- **já registrada antes** (`/api/chave/:chave`): não registra sem confirmação ("Registrar mesmo assim");
+- **já registrada antes** (por qualquer pessoa): não cria outro registro; a nota existente volta para
+  "Para imprimir agora" (`POST /api/impressao/trazer`) e aparece como "Na lista". "Registrar de novo"
+  continua possível. A lista e a impressão aceitam notas de outra pessoa que estejam na lista de quem imprime;
+- **bipe** em cada leitura da câmera (agudo = nota nova; dois graves = já lida, só se a nota saiu da
+  frente da câmera e voltou). No iPhone, o modo silencioso pode calar o bipe; a vibração fica no Android;
 - **foto sem chave:** campo para digitar os 44 números ali mesmo;
 - **falha no envio:** "Tentar de novo";
 - busca no Meu Danfe sem os dados: "Registrada só com a chave" e o motivo.
