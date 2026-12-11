@@ -196,6 +196,22 @@ O código de barras precisa de uma leitura de perto, e por isso a chave também 
     emitente** são válidos (dígitos verificadores próprios) e **duas leituras recentes** dão a mesma
     chave. Procura a chave dentro de uma linha (ou duas seguidas), nunca juntando o texto todo.
     Letras lidas no lugar de números (O→0, B→8…) são corrigidas fora das posições do CNPJ.
+- **Código de barras gasto (decodificador tolerante)**: etiqueta térmica de transportadora
+  (J&T/TikTok, por exemplo) tem riscos brancos e tinta espalhada que o leitor comum (ZXing) não lê.
+  Nesses casos o QR code da etiqueta só tem o nº do pedido, e a chave está no **código de barras de
+  baixo** (Code 128). O app acha cada código de barras pela textura (bordas verticais fortes numa
+  área comprida), recorta com folga larga (a ponta na sombra costuma escapar), **sem ampliar** (a
+  ampliação borra as barras) e lê linha a linha com um decodificador próprio
+  (`chaveDoCode128` em `comum.js`):
+  - soma 3 a 9 linhas vizinhas para apagar os riscos, acha as bordas com limiar local e mede cada
+    símbolo pela soma de barra + espaço vizinhos (a tinta espalhada se cancela);
+  - linha incompleta entra numa **votação símbolo a símbolo** entre as linhas;
+  - só aceita com o **dígito de verificação do Code 128** certo **e** uma chave válida (DV, UF, mês,
+    modelo, CNPJ) — o nº do pedido e leituras pela metade são recusados.
+  Vale para a foto (~3 s) e para a câmera ao vivo (recorte do quadro na resolução do vídeo, ~3 s).
+  Se as barras não lerem, a faixa de números logo abaixo de cada código de barras é lida pelo OCR
+  12 vezes e a chave sai de uma **votação dígito a dígito** (`votarChave`), que só aceita se no
+  máximo poucas posições ficarem em dúvida e uma única combinação fechar o DV.
 - **🖼️ Foto da galeria** (na tela do leitor), para foto girada e com a etiqueta pequena num canto:
   1. código de barras na foto inteira, na resolução original, e em pedaços ampliados (2×2 e 3×3);
   2. descobre para que lado a foto está (leitura rápida: o lado certo tem mais palavras lidas com
