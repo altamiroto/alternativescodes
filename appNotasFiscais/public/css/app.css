@@ -420,3 +420,22 @@ input.chave { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .doc-acoes [data-acao="remover"] { border-color: transparent; color: var(--suave); }
 .doc-acoes .digitar { flex-wrap: wrap; }
 .doc-acoes .digitar input { flex: 1 1 100%; }
+
+/* ─── Minhas notas: adicionar sempre à mão ───────────── */
+.adicionar-topo { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; margin-top: 8px; }
+.menu-adicionar { position: relative; margin-left: auto; }
+.menu-adicionar summary { list-style: none; white-space: nowrap; }
+.menu-adicionar summary::-webkit-details-marker { display: none; }
+.menu-adicionar .menu {
+  position: absolute; right: 0; top: calc(100% + 8px); width: 250px; z-index: 20;
+  background: var(--card); border: 1px solid var(--borda); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .18); overflow: hidden;
+}
+.menu-adicionar .menu a { display: block; padding: 12px 14px; color: var(--texto); text-decoration: none; }
+.menu-adicionar .menu a + a { border-top: 1px solid var(--borda); }
+.menu-adicionar .menu a:hover, .menu-adicionar .menu a:focus-visible { background: var(--primaria-clara); outline: none; }
+.menu-adicionar .menu small { display: block; color: var(--suave); font-size: 13px; }
+@media (max-width: 520px) { .topo .marca-nome { display: none; } }
+.lista-topo { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; }
+.lista-topo #explica-filtro { margin: 0; flex: 1 1 220px; }
+.lista-topo #lista-nova { flex: none; }
