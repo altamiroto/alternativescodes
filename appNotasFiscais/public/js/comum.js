@@ -349,7 +349,7 @@ function regioesDeCodigo(img, L, A) {
         }
       }
       const comprimento = deitado ? y1 - y0 + 1 : x1 - x0 + 1, largura = deitado ? x1 - x0 + 1 : y1 - y0 + 1;
-      if (comprimento >= W * 0.12 && comprimento >= 2 * largura) {
+      if (comprimento >= W * 0.12 && comprimento >= 1.5 * largura) { // de perto, o código fica alto
         resultado.push({ x: x0 * escala, y: y0 * escala, w: (x1 - x0 + 1) * escala, h: (y1 - y0 + 1) * escala, deitado, forca: soma2 });
       }
     }
@@ -431,8 +431,11 @@ const paradaC128 = el => {
   return el.reduce((d, v, i) => d + Math.abs(v / m - C128_PARADA[i]), 0) < 2.2;
 };
 
-// uma linha do código: procura o início (103 a 105) e lê símbolo a símbolo até a parada
-function linhaC128(perfil, janela, juntarFinos) {
+// uma linha do código: procura o início (103 a 105) e lê símbolo a símbolo até a parada.
+// votos (opcional): leituras parciais da chave (início C + 22 pares de dígitos + verificação),
+// a partir do início e, de trás para frente, a partir da parada — o código amassado ou dobrado
+// no meio ainda dá os dois lados
+function linhaC128(perfil, janela, juntarFinos, votos) {
   const bordas = bordasDaLinha(perfil, janela);
   const i0 = bordas.findIndex(b => b.escuro);
   if (i0 < 0) return [];
@@ -451,14 +454,25 @@ function linhaC128(perfil, janela, juntarFinos) {
     }
   }
   const achados = [];
+  let s0 = -1; // primeiro início C da linha (para as leituras parciais)
   for (let s = 0; s + 6 <= larg.length; s++) {
     if (!escuro[s]) continue;
     const inicio = simboloC128(larg.slice(s, s + 6));
     if (inicio < 103) continue;
+    if (inicio === 105 && s0 < 0) s0 = s;
     const codigos = [inicio];
     for (let k = s + 6; k + 6 <= larg.length && codigos.length < 60; k += 6) {
       if (k + 7 <= larg.length && paradaC128(larg.slice(k, k + 7))) { achados.push(codigos); break; }
       codigos.push(simboloC128(larg.slice(k, k + 6)));
+    }
+  }
+  if (votos) {
+    const votar = (pos, c) => { if (c >= 0 && (pos === 23 || c < 100)) votos[pos][c] = (votos[pos][c] || 0) + 1; };
+    if (s0 >= 0) for (let k = 1; k < 24 && s0 + 6 * k + 6 <= larg.length; k++) votar(k, simboloC128(larg.slice(s0 + 6 * k, s0 + 6 * k + 6)));
+    for (let s = larg.length - 7; s >= 0; s--) {
+      if (!escuro[s] || !paradaC128(larg.slice(s, s + 7))) continue;
+      for (let k = 1; k < 24 && s - 6 * k >= 0; k++) votar(24 - k, simboloC128(larg.slice(s - 6 * k, s - 6 * k + 6)));
+      break;
     }
   }
   return achados;
@@ -484,7 +498,8 @@ function textoC128(codigos) {
 // os riscos e a sujeira; cada combinação acerta símbolos diferentes, e a votação junta tudo.
 const C128_AJUSTES = [[9, 14, false], [5, 14, false], [9, 10, false], [5, 6, true], [9, 6, true], [3, 10, true], [3, 6, false], [5, 10, false]];
 
-function chaveDoCode128(cinza, W, H, rapido = false) {
+// votos (opcional, de novosVotosC128): recebe as leituras parciais, para comporChave
+function chaveDoCode128(cinza, W, H, rapido = false, votos = null) {
   const aceita = t => (Chave.validar(t) && Chave.plausivel(t) ? Chave.normalizar(t) : null);
   const linhas = [];
   for (const [somar, janela, juntar] of rapido ? C128_AJUSTES.slice(0, 3) : C128_AJUSTES) {
@@ -492,7 +507,7 @@ function chaveDoCode128(cinza, W, H, rapido = false) {
     for (let y = meio; y < H - meio; y += rapido ? 2 : 1) {
       const perfil = new Float32Array(W);
       for (let d = -meio; d <= meio; d++) for (let x = 0; x < W; x++) perfil[x] += cinza[(y + d) * W + x] / somar;
-      for (const codigos of linhaC128(perfil, janela, juntar)) {
+      for (const codigos of linhaC128(perfil, janela, juntar, votos)) {
         const chave = aceita(textoC128(codigos) || '');
         if (chave) return chave;
         linhas.push(codigos);
@@ -515,8 +530,141 @@ function chaveDoCode128(cinza, W, H, rapido = false) {
   return null;
 }
 
+// ─── Barras + números juntos ─
+// Quando nem o código de barras nem os números leem inteiros, junta o que cada um leu: o código
+// de barras dá, símbolo a símbolo, os pares de dígitos que leu (mesmo com um pedaço amassado),
+// os números lidos pelo OCR cobrem os buracos, e o dígito de verificação do Code 128 mais o
+// dígito verificador da chave decidem entre as opções. Só aceita se uma única combinação fechar.
+const novosVotosC128 = () => Array.from({ length: 24 }, () => ({})); // [1..22] pares, [23] verificação
+
+const totalVotos = m => Object.values(m).reduce((s, n) => s + n, 0);
+const maisVotado = m => { let c = -1, n = 0; for (const [k, q] of Object.entries(m)) if (q > n) { n = q; c = Number(k); } return c; };
+
+// Vários quadros da câmera (ou regiões): soma os votos que parecem do mesmo código
+function juntarVotosC128(grupos, votos) {
+  if (votos.slice(1).filter(m => totalVotos(m)).length < 6) return;
+  const topo = votos.map(maisVotado);
+  for (const g of grupos) {
+    let comparados = 0, iguais = 0;
+    for (let k = 1; k < 24; k++) {
+      const c = maisVotado(g[k]);
+      if (c >= 0 && topo[k] >= 0) { comparados++; if (c === topo[k]) iguais++; }
+    }
+    if (comparados >= 6 && iguais >= comparados / 2) {
+      votos.forEach((m, k) => { for (const [c, n] of Object.entries(m)) g[k][c] = (g[k][c] || 0) + n; });
+      return;
+    }
+  }
+  grupos.push(votos.map(m => ({ ...m })));
+  if (grupos.length > 3) grupos.shift();
+}
+
+// Trechos com 12 ou mais dígitos em cada linha de um texto lido (letras parecidas viram números)
+function trechosDeDigitos(texto) {
+  const MAPA = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', T: '1', J: '1', Z: '2', A: '4', S: '5', G: '6', B: '8' };
+  return String(texto || '').toUpperCase().split('\n')
+    .map(l => l.replace(/[A-Z]/g, c => MAPA[c] || '').replace(/\D/g, ''))
+    .filter(d => d.length >= 12);
+}
+
+// Encaixa um trecho lido pelo OCR no palpite: para cada um dos 44 dígitos, os dígitos possíveis
+// ('' = desconhecido). O alinhamento aceita números comidos ou inventados no meio (o OCR erra muito
+// perto de dobras e riscos).
+// Devolve {posição: dígito} ou null se o trecho não parece a chave.
+function encaixarTrecho(t, palpite) {
+  const m = t.length, n = 44, LARG = n + 1;
+  const ACERTO = 2, ERRO = -1, BURACO = -2;
+  // pontos[i][j]: melhor alinhamento de t[0..i) terminando em palpite[j); começo e fim livres dos dois lados
+  const pontos = new Float32Array((m + 1) * LARG), de = new Uint8Array((m + 1) * LARG); // 1 diag, 2 pula t, 3 pula palpite
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const q = palpite[j - 1];
+      const diag = pontos[(i - 1) * LARG + j - 1] + (!q ? 0 : q.includes(t[i - 1]) ? ACERTO : ERRO);
+      const cima = pontos[(i - 1) * LARG + j] + BURACO, esq = pontos[i * LARG + j - 1] + BURACO;
+      let v = 0, d = 0; // 0: começa aqui (trecho pode começar no meio da chave e ter lixo antes)
+      if (diag > v) { v = diag; d = 1; }
+      if (cima > v) { v = cima; d = 2; }
+      if (esq > v) { v = esq; d = 3; }
+      pontos[i * LARG + j] = v;
+      de[i * LARG + j] = d;
+    }
+  }
+  let melhor = 0, bi = 0, bj = 0;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) if (pontos[i * LARG + j] > melhor) { melhor = pontos[i * LARG + j]; bi = i; bj = j; }
+  const posicoes = {};
+  let iguais = 0, colunas = 0, i = bi, j = bj;
+  while (i > 0 && j > 0 && de[i * LARG + j]) {
+    const d = de[i * LARG + j];
+    colunas++;
+    if (d === 1) { posicoes[j - 1] = t[i - 1]; if (palpite[j - 1].includes(t[i - 1])) iguais++; i--; j--; } else if (d === 2) i--; else j--;
+  }
+  if (iguais < 10 || iguais < colunas * 0.6) return null;
+  // as pontas que o alinhamento cortou (até 3 números de cada lado) entram na mesma posição
+  for (let e = 1; e <= 3 && i - e >= 0 && j - e >= 0; e++) posicoes[j - e] = t[i - e];
+  for (let e = 0; e < 3 && bi + e < m && bj + e < n; e++) posicoes[bj + e] = t[bi + e];
+  return posicoes;
+}
+
+// votos: de novosVotosC128 (leituras parciais do código de barras); textos: leituras do OCR
+function comporChave(votos, textos = []) {
+  if (!votos || totalVotos(votos[23]) === 0) return null; // sem a verificação do Code 128 não dá para conferir
+  if (votos.slice(1, 23).filter(m => totalVotos(m) >= 3).length < 14) return null; // código quase todo ilegível
+  // palpite para encaixar o OCR: os dígitos dos 3 pares mais votados de cada símbolo
+  const palpite = votos.slice(1, 23).flatMap(m => {
+    const pares = Object.entries(m).filter(([c]) => Number(c) < 100).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c]) => c.padStart(2, '0'));
+    return [pares.map(p => p[0]).join(''), pares.map(p => p[1]).join('')];
+  });
+  // números do OCR encaixados no palpite: votos por dígito
+  const ocr = Array.from({ length: 44 }, () => ({}));
+  for (const texto of textos) {
+    for (const t of trechosDeDigitos(texto)) {
+      const posicoes = encaixarTrecho(t, palpite);
+      if (posicoes) for (const [p, d] of Object.entries(posicoes)) ocr[p][d] = (ocr[p][d] || 0) + 1;
+    }
+  }
+  const fracao = (m, c) => { const t = totalVotos(m); return t ? (m[c] || 0) / t : null; };
+  // candidatos de cada símbolo: fração dos votos das barras + concordância do OCR nos dois dígitos
+  const candidatos = [];
+  for (let k = 1; k <= 22; k++) {
+    const barras = Object.fromEntries(Object.entries(votos[k]).filter(([c]) => Number(c) < 100));
+    const pontos = [];
+    for (let c = 0; c < 100; c++) {
+      const b = fracao(barras, c) || 0;
+      const dez = fracao(ocr[2 * k - 2], Math.floor(c / 10)), uni = fracao(ocr[2 * k - 1], c % 10);
+      const o = dez !== null && uni !== null ? dez * uni : ((dez ?? 0) + (uni ?? 0)) / 4;
+      if (b + o > 0) pontos.push([c, b + o]);
+    }
+    if (!pontos.length) return null; // um par sem nenhuma leitura
+    pontos.sort((a, b) => b[1] - a[1]);
+    candidatos.push(pontos);
+  }
+  // símbolos em dúvida (o 2º colocado com pelo menos metade dos pontos do 1º): testa os 3 melhores
+  // dos 4 mais disputados. Um símbolo fixado errado não fecha a verificação, e aí não lê nada.
+  const disputa = p => (p[1] ? p[1][1] / p[0][1] : 0);
+  const duvidas = candidatos.map((p, i) => i).filter(i => disputa(candidatos[i]) >= 0.5)
+    .sort((a, b) => disputa(candidatos[b]) - disputa(candidatos[a])).slice(0, 4);
+  const verif = Object.entries(votos[23]).sort((a, b) => b[1] - a[1]);
+  const verificacoes = verif.filter(([, n], i) => i === 0 || (i === 1 && n * 3 > verif[0][1])).map(([c]) => Number(c));
+  const escolha = candidatos.map(p => p[0][0]);
+  const validas = new Set();
+  const testar = i => {
+    if (i === duvidas.length) {
+      const soma = escolha.reduce((s, c, k) => s + (k + 1) * c, 105) % 103;
+      if (!verificacoes.includes(soma)) return;
+      const chave = escolha.map(c => String(c).padStart(2, '0')).join('');
+      if (Chave.validar(chave) && Chave.plausivel(chave)) validas.add(chave);
+      return;
+    }
+    const k = duvidas[i];
+    for (const [c] of candidatos[k].slice(0, 3)) { escolha[k] = c; testar(i + 1); }
+    escolha[k] = candidatos[k][0][0];
+  };
+  testar(0);
+  return validas.size === 1 ? [...validas][0] : null;
+}
+
 // Recorta uma região de código de barras (em pé ou deitada) de uma imagem e tenta ler a chave
-function chaveNaRegiao(img, r, rapido = false) {
+function chaveNaRegiao(img, r, rapido = false, votos = null) {
   for (const graus of r.deitado ? [90, 270] : [0]) {
     // folga generosa no comprimento: a ponta do código na sombra costuma ficar de fora da região
     const [x0, y0, x1, y1] = r.deitado
@@ -529,7 +677,7 @@ function chaveNaRegiao(img, r, rapido = false) {
     const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
     const cinza = new Float32Array(c.width * c.height);
     for (let i = 0; i < cinza.length; i++) cinza[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-    const chave = chaveDoCode128(cinza, c.width, c.height, rapido);
+    const chave = chaveDoCode128(cinza, c.width, c.height, rapido, votos);
     if (chave) return chave;
   }
   return null;
@@ -717,7 +865,9 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
     // acha cada código pela textura e lê com o decodificador tolerante
     aoAvancar('Lendo os códigos de barras com mais tolerância…');
     const regioes = regioesDeCodigo(base, LB, AB);
-    for (const r of regioes) if ((chave = chaveNaRegiao(base, r))) return chave;
+    const votosRegioes = regioes.map(() => novosVotosC128()); // o que cada código leu pela metade
+    for (const [i, r] of regioes.entries()) if ((chave = chaveNaRegiao(base, r, false, votosRegioes[i]))) return chave;
+    for (const votos of votosRegioes) if ((chave = comporChave(votos))) return chave;
 
     // Chave lida pelos números só vale com confirmação: lida igual duas vezes, ou com o nº da nota
     // (que está dentro da chave) aparecendo em outro lugar da etiqueta ("NF: 539576"). Em foto de
@@ -731,6 +881,8 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
         // o nº da nota confere só parte da chave: vale se nenhuma outra chave diferente foi lida
         if (vezes >= 2 || (lidas.size === 1 && numeroDaNotaNaFoto(c, textos))) return c;
       }
+      // o código de barras leu uma parte e os números outra: junta os dois
+      for (const votos of votosRegioes) { const c = comporChave(votos, textos); if (c) return c; }
       return null;
     };
     const ocr = await obterLeitorNumeros();
@@ -909,6 +1061,14 @@ function abrirLeitorChave(opcoes = {}) {
     const lidas = new Set();
     const ultima = { chave: null, vista: 0 };
     let pausaAte = 0;
+    // o que o código de barras leu pela metade (somado entre os quadros) e os últimos textos do
+    // OCR: juntos podem fechar a chave quando nenhum dos dois lê inteiro
+    const juntos = { grupos: [], textos: [] };
+    const tentarJuntos = () => {
+      for (const g of juntos.grupos) { const c = comporChave(g, juntos.textos); if (c) return c; }
+      return null;
+    };
+    const guardarTexto = texto => { juntos.textos.push(texto); if (juntos.textos.length > 16) juntos.textos.shift(); };
     const avisoTela = (texto, ok) => {
       const a = document.createElement('div');
       a.className = `lido${ok ? '' : ' repetido'}`;
@@ -918,6 +1078,8 @@ function abrirLeitorChave(opcoes = {}) {
     };
     // Devolve true quando a câmera deve parar de procurar
     const achou = chave => {
+      juntos.grupos.length = 0; // a próxima nota começa do zero
+      juntos.textos.length = 0;
       if (!continuo) { bipe(); navigator.vibrate?.(120); fechar(chave); return true; }
       if (Date.now() < pausaAte) return false;
       pausaAte = Date.now() + 1500; // tempo de tirar a nota da frente da câmera
@@ -1006,10 +1168,17 @@ function abrirLeitorChave(opcoes = {}) {
             if (imagem !== video && !lidos) {
               // o quadro guia na resolução da câmera, sem ampliar (a ampliação borra as bordas das barras)
               const nativo = recortarGuia(video, guia, 4000, deitado() ? 270 : 0, false, 1);
-              for (const r of regioesDeCodigo(nativo, nativo.width, nativo.height).slice(0, 2)) {
-                const chave = chaveNaRegiao(nativo, r, true);
+              const regioes = regioesDeCodigo(nativo, nativo.width, nativo.height).slice(0, 2);
+              // nada parecido com código: o quadro guia inteiro (código bem de perto, ocupando tudo)
+              if (!regioes.length) regioes.push({ x: 0, y: 0, w: nativo.width, h: nativo.height, deitado: false });
+              for (const r of regioes) {
+                const votos = novosVotosC128();
+                const chave = chaveNaRegiao(nativo, r, true, votos);
                 if (chave && achou(chave)) return;
+                juntarVotosC128(juntos.grupos, votos);
               }
+              const composta = tentarJuntos();
+              if (composta && achou(composta)) return;
             }
           } catch { /* quadro ainda não pronto */ }
         }
@@ -1048,6 +1217,7 @@ function abrirLeitorChave(opcoes = {}) {
               const { data } = await leitor.recognize(pretoEBranco(desenhar(faixa, 0, 0, faixa.width, faixa.height, largura, 0, true, 6), sensibilidade, Math.round(largura / divisor)));
               await leitor.setParameters({ tessedit_pageseg_mode: '6' });
               chave = Chave.doTexto(data.text);
+              guardarTexto(data.text);
               faixas.push(data.text);
               if (faixas.length > 12) faixas.shift();
               votada = votarChave(faixas);
@@ -1055,11 +1225,14 @@ function abrirLeitorChave(opcoes = {}) {
               const [sensibilidade, janela, largura, tirarBarras] = VARIACOES_OCR[volta % VARIACOES_OCR.length];
               const { data } = await leitor.recognize(pretoEBranco(recortarGuia(video, guia, largura, graus), sensibilidade, janela, tirarBarras));
               chave = Chave.doTexto(data.text);
+              guardarTexto(data.text);
               linhas.push(linhaComMaisNumeros(data.text));
               if (linhas.length > 12) linhas.shift();
               votada = votarChave(linhas);
             }
             if (votada) chave = votada;
+            const composta = !votada && !(chave && recentes.includes(chave)) ? tentarJuntos() : null;
+            if (composta) { chave = composta; votada = composta; }
             if (chave && (votada || recentes.includes(chave))) {
               if (achou(chave)) return;
               recomecar(); // contínuo: começa de novo para a próxima nota
