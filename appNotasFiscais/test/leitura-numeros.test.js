@@ -87,7 +87,7 @@ test('Code 128 tolerante: lê a chave de um código de barras gasto e recusa o q
   // monta a imagem de um Code 128 (conjunto C) com tinta espalhada, desfoque, riscos brancos e ruído
   let semente = 7;
   const aleatorio = () => ((semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648);
-  const desenhar = (digitos, { modulo = 2.6, tinta = 0.5, riscos = 0.08, borda = false, mexer = c => c } = {}) => {
+  const desenhar = (digitos, { modulo = 2.6, tinta = 0.5, riscos = 0.08, borda = false, mexer = c => c, dobra = null } = {}) => {
     const codigos = [105];
     for (let i = 0; i < digitos.length; i += 2) codigos.push(Number(digitos.slice(i, i + 2)));
     codigos.push(codigos.reduce((s, c, i) => s + (i ? i * c : c), 0) % 103);
@@ -102,7 +102,8 @@ test('Code 128 tolerante: lê a chave de um código de barras gasto e recusa o q
       for (let px = 0; px < W; px++) {
         let cobre = 0;
         for (const [a, b] of barras) cobre += Math.max(0, Math.min(px + 1, b) - Math.max(px, a));
-        const tom = 235 - 190 * Math.min(1, cobre) * (falha && aleatorio() < 0.7 ? 0.1 : 1);
+        let tom = 235 - 190 * Math.min(1, cobre) * (falha && aleatorio() < 0.7 ? 0.1 : 1);
+        if (dobra && px >= dobra[0] * W && px < dobra[1] * W) tom = 120 + aleatorio() * 120; // vinco: barras perdidas
         cinza[y * W + px] = Math.max(0, Math.min(255, tom + (aleatorio() - 0.5) * 30));
       }
     }
@@ -118,4 +119,17 @@ test('Code 128 tolerante: lê a chave de um código de barras gasto e recusa o q
   assert.strictEqual(chaveDoCode128(...desenhar('9998833382998290')), null);
   // chave com o DV da NF-e errado: recusa
   assert.strictEqual(chaveDoCode128(...desenhar(certa.slice(0, 43) + '6')), null);
+
+  // Barras + números: código vincado no meio (nenhuma linha lê inteira) + números lidos pelo OCR
+  const { novosVotosC128, comporChave } = new Function('Chave', `${trecho}; return { novosVotosC128, comporChave };`)(Chave);
+  const vincado = desenhar(certa, { dobra: [0.45, 0.52], riscos: 0 });
+  const votos = novosVotosC128();
+  assert.strictEqual(chaveDoCode128(...vincado, false, votos), null);
+  // o OCR leu os números com erros diferentes do código (e comeu um dígito no meio)
+  assert.strictEqual(comporChave(votos, ['CHAVE: 3526126675691600018455154000002300166045803', 'x 352612667569160001845515400O0023O01660458035 y']), certa);
+  assert.strictEqual(comporChave(votos, ['3526 1266 7569 1600 0184 5515 4000 0023']), certa);
+  // OCR de outra nota (mesmo emitente) não vira essa outra chave; sem barras, nada
+  const outra = '35261266756916000184551540000099991660458032'; // válida, nº 9999
+  assert.notStrictEqual(comporChave(votos, [outra, outra, outra]), outra);
+  assert.strictEqual(comporChave(novosVotosC128(), [certa, certa]), null);
 });

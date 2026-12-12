@@ -209,6 +209,17 @@ O código de barras precisa de uma leitura de perto, e por isso a chave também 
   - só aceita com o **dígito de verificação do Code 128** certo **e** uma chave válida (DV, UF, mês,
     modelo, CNPJ) — o nº do pedido e leituras pela metade são recusados.
   Vale para a foto (~3 s) e para a câmera ao vivo (recorte do quadro na resolução do vídeo, ~3 s).
+- **Barras + números juntos** (`comporChave`): quando nem o código nem os números leem inteiros
+  (etiqueta dobrada na quina da caixa, vinco no meio do código), o app junta o que cada um leu:
+  - o código de barras dá, símbolo a símbolo, os pares de dígitos que leu, a partir do início e,
+    de trás para frente, a partir da parada (os dois lados de um vinco), votados entre as linhas e,
+    na câmera, somados entre os quadros;
+  - os números lidos pelo OCR são encaixados nesse palpite com alinhamento que aceita dígito comido
+    ou inventado, e cobrem os símbolos em dúvida;
+  - testa os 3 melhores valores dos 4 símbolos mais disputados e só aceita se **uma única**
+    combinação fechar o dígito de verificação do Code 128 **e** o DV da chave (e for plausível).
+    Testado: OCR de outra nota do mesmo emitente nunca vira essa outra chave.
+  Foto da etiqueta EMANX vincada: ~26 s; câmera ao vivo: ~8 s.
   Se as barras não lerem, a faixa de números logo abaixo de cada código de barras é lida pelo OCR
   12 vezes e a chave sai de uma **votação dígito a dígito** (`votarChave`), que só aceita se no
   máximo poucas posições ficarem em dúvida e uma única combinação fechar o DV.
