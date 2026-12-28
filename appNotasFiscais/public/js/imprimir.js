@@ -265,6 +265,26 @@ document.addEventListener('click', e => {
   if (menu?.open && !menu.contains(e.target)) menu.open = false;
 });
 
+// "Enviar foto da nota": escolhe as fotos aqui mesmo e a tela "Adicionar várias" já abre lendo.
+// Vão pelo mesmo caminho das fotos do "Compartilhar" do Android
+$$('[data-enviar-foto]').forEach(b => b.addEventListener('click', () => {
+  $('.menu-adicionar').open = false;
+  $('#fotos-notas').click();
+}));
+$('#fotos-notas').addEventListener('change', async e => {
+  const fotos = [...e.target.files];
+  e.target.value = '';
+  if (!fotos.length) return;
+  try {
+    const cache = await caches.open('compartilhado');
+    await Promise.all(fotos.map((f, i) => cache.put(`/compartilhado/${Date.now()}-${i}`,
+      new Response(f, { headers: { 'Content-Type': f.type || 'image/jpeg', 'X-Nome': encodeURIComponent(f.name || 'foto.jpg') } }))));
+    location.href = '/lote?compartilhado=1';
+  } catch {
+    location.href = '/lote'; // sem armazenamento: escolhe as fotos lá
+  }
+});
+
 // "Começar lista nova": esvazia o "Para imprimir agora" (as notas vão para "Notas antigas")
 $('#lista-nova').addEventListener('click', async () => {
   if (!imp.lote.impresso && !confirm('Tirar estas notas da lista? Elas continuam em "Notas antigas".')) return;

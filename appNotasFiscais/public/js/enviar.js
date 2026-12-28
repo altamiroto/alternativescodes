@@ -91,13 +91,67 @@ function desenharNota() {
   atualizarBotaoEnviar();
 }
 
+async function usarChave(chave) {
+  $('#painel-chave').classList.remove('oculto');
+  $('#btn-chave').classList.add('ativo');
+  $('#campo-chave').value = fmt.chave(chave);
+  await conferirChave();
+}
+
 $('#btn-ler').addEventListener('click', async () => {
-  const chave = await abrirLeitorChave();
-  if (chave) {
-    $('#campo-chave').value = fmt.chave(chave);
-    await conferirChave();
+  const chave = await abrirLeitorChave({ aoDeduzir: (possiveis, foto) => mostrarFotoNota(foto, possiveis) });
+  if (chave) await usarChave(chave);
+});
+
+// Foto da nota direto da galeria (ou da câmera do celular), sem abrir o leitor
+$('#btn-foto-nota').addEventListener('click', () => $('#arquivo-foto-nota').click());
+let leituraDaFoto = 0; // outra foto escolhida no meio: a leitura antiga não vale mais
+$('#arquivo-foto-nota').addEventListener('change', async e => {
+  const foto = e.target.files[0];
+  e.target.value = '';
+  if (!foto) return;
+  const vez = ++leituraDaFoto;
+  const painel = mostrarFotoNota(foto);
+  const texto = t => { if (vez === leituraDaFoto) $('.foto-nota-texto', painel).innerHTML = t; };
+  try {
+    const { chave, possiveis } = await lerNotaDaFoto(foto, t => texto(escapar(t)));
+    if (vez !== leituraDaFoto) return;
+    if (chave) {
+      texto('✔ Chave encontrada na foto.');
+      await usarChave(chave);
+    } else if (possiveis.length) {
+      mostrarFotoNota(foto, possiveis);
+    } else {
+      $('#painel-chave').classList.remove('oculto');
+      texto('<b>Não deu para ler a chave nesta foto.</b> Tire uma mais de perto, com os números nítidos, ou digite a chave abaixo. '
+        + 'Foto recebida pelo WhatsApp perde qualidade: prefira a original.');
+    }
+  } catch {
+    texto('Não foi possível abrir essa foto. Tente outra ou digite a chave.');
+  } finally {
+    if (vez === leituraDaFoto) painel.classList.remove('lendo');
   }
 });
+
+let urlFotoNota = null;
+function mostrarFotoNota(foto, possiveis) {
+  const painel = $('#foto-nota');
+  if (urlFotoNota) URL.revokeObjectURL(urlFotoNota);
+  urlFotoNota = URL.createObjectURL(foto);
+  painel.className = possiveis ? '' : 'lendo';
+  painel.innerHTML = `
+    <div class="foto-nota"><a href="${urlFotoNota}" target="_blank" title="Ver a foto"><img src="${urlFotoNota}" alt="Foto da nota"></a>
+      <p class="foto-nota-texto">Lendo a foto…</p></div><div class="possiveis"></div>`;
+  if (possiveis) {
+    $('.foto-nota-texto', painel).innerHTML = textoPossiveis(possiveis);
+    mostrarPossiveis($('.possiveis', painel), possiveis, async chave => {
+      $('.possiveis', painel).innerHTML = '';
+      $('.foto-nota-texto', painel).textContent = '✔ Chave escolhida.';
+      await usarChave(chave);
+    });
+  }
+  return painel;
+}
 
 $('#campo-chave').addEventListener('input', () => {
   const campo = $('#campo-chave');

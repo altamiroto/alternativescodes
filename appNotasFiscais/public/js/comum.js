@@ -720,6 +720,25 @@ function paraOriginal(copia, L, A, graus, x, y, w, h) {
   return { x: x0, y: y0, w: Math.min(L, Math.max(a[0], b[0])) - x0, h: Math.min(A, Math.max(a[1], b[1])) - y0, f };
 }
 
+// Recorta um pedaço da foto já endireitado (graus: inclinação medida), em tons de cinza e na largura
+// pedida. O que ficar fora da foto vira fundo cinza.
+function recortarReto(img, x, y, w, h, largura, graus) {
+  const f = largura / w, c = document.createElement('canvas');
+  c.width = largura;
+  c.height = Math.max(1, Math.round(h * f));
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#999';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.filter = 'grayscale(1) contrast(1.6)';
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((-graus * Math.PI) / 180);
+  ctx.scale(f, f);
+  ctx.translate(-(x + w / 2), -(y + h / 2));
+  ctx.drawImage(img, 0, 0);
+  return c;
+}
+
 // Apara uma faixa de texto nas pontas: recorta folgado em volta do código de barras e corta onde a
 // tinta começa e termina, para a linha de números ocupar a largura toda (e ser ampliada por igual,
 // seja qual for a largura do código). Bordas compridas e pontos soltos não contam.
@@ -819,7 +838,8 @@ const LEITURAS_FOTO_INTEIRA = [
 //   1. código de barras na foto inteira, na resolução original, e em pedaços ampliados;
 //   2. números: para cada giro, lê a foto, acha as linhas com muitos números e lê de novo só
 //      aquele trecho, ampliado (é o que resolve etiqueta pequena numa foto grande).
-async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
+// pistas (opcional): recebe tudo o que foi lido pela metade, para deduzirChaves (deducao.js).
+async function lerChaveDaFoto(arquivo, aoAvancar = () => {}, pistas = {}) {
   const url = URL.createObjectURL(arquivo);
   try {
     const img = new Image();
@@ -873,6 +893,8 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
     // (que está dentro da chave) aparecendo em outro lugar da etiqueta ("NF: 539576"). Em foto de
     // baixa resolução, uma leitura com dois números errados pode fechar o dígito verificador.
     const lidas = new Map(), textos = [];
+    pistas.textos = textos;
+    pistas.votos = votosRegioes;
     const conferir = texto => {
       textos.push(texto);
       const nova = Chave.doTexto(texto);
@@ -885,12 +907,26 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
       for (const votos of votosRegioes) { const c = comporChave(votos, textos); if (c) return c; }
       return null;
     };
+    // a dedução já aponta uma chave com folga: insistir na leitura só faz a pessoa esperar
+    const deducaoForte = minimo => typeof deduzirChaves === 'function' && (deduzirChaves(pistas)[0]?.chance || 0) >= minimo;
     const ocr = await obterLeitorNumeros();
     try {
       // 1º: os números colados a cada código de barras da foto. A chave vem logo embaixo (ou em cima)
       // do código, e isso funciona mesmo quando as barras estão falhadas demais para decodificar
       // (etiqueta de transportadora impressa em impressora térmica, por exemplo).
       aoAvancar('Lendo os números perto dos códigos de barras…');
+      // recortes endireitados, em tons de cinza: as linhas de cima (muitas etiquetas repetem a chave
+      // ali) e a de baixo. Em foto pequena o preto e branco come a letra; o cinza lê melhor
+      const torta = Math.abs(inclinacao) < 2.5 ? inclinacao : 0; // acima disso a foto toda já foi endireitada
+      await ocr.setParameters({ tessedit_pageseg_mode: '6' }); // bloco de linhas
+      for (const r of regioes.filter(x => !x.deitado).slice(0, 2)) {
+        for (const largura of [1400, 2000]) {
+          for (const [y, h] of [[r.y - r.h * 0.75, r.h * 0.75], [r.y + r.h * 0.88, r.h * 0.4]]) {
+            const { data } = await ocr.recognize(recortarReto(base, r.x - r.w * 0.1, y, r.w * 1.35, h, largura, torta));
+            if ((chave = conferir(data.text))) return chave;
+          }
+        }
+      }
       await ocr.setParameters({ tessedit_pageseg_mode: '7' }); // uma linha só
       for (const r of regioes) {
         // a faixa fina logo embaixo e logo em cima do código (só os números, sem as barras),
@@ -909,6 +945,8 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
             const { data } = await ocr.recognize(pretoEBranco(desenhar(linha, 0, 0, linha.width, linha.height, largura, 0, true, 6), sensibilidade, Math.round(largura / divisor)));
             if ((chave = conferir(data.text))) return chave;
             leituras.push(data.text);
+            // três leituras sem números: ali não há chave, não insiste
+            if (leituras.length === 3 && leituras.every(t => (t.match(/\d/g) || []).length < 18)) break;
           }
           // nenhuma leitura exata repetida: a maioria entre as leituras, conferida pelos dígitos verificadores
           if ((chave = votarChave(leituras))) return chave;
@@ -927,6 +965,7 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
         giros.push({ graus, pontos: palavras.filter(w => w.confidence > 70 && w.text.length >= 3).length });
       }
       giros.sort((a, b) => b.pontos - a.pontos);
+      if (deducaoForte(0.97)) return null;
 
       // os dois lados mais prováveis (o lado certo quase sempre é o primeiro)
       for (const [n, { graus }] of giros.slice(0, 2).entries()) {
@@ -963,6 +1002,7 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
           const r = await ocr.recognize(pretoEBranco(desenhar(base, 0, 0, LB, AB, tamanho, graus), 12, 60, tirarBarras));
           if ((chave = conferir(r.data.text))) return chave;
         }
+        if (deducaoForte(0.85)) return null;
       }
     } finally {
       await ocr.setParameters({ tessedit_pageseg_mode: '6' }); // o da câmera
@@ -971,6 +1011,13 @@ async function lerChaveDaFoto(arquivo, aoAvancar = () => {}) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// Lê a foto e, se a chave não sair inteira, deduz as possíveis: { chave } ou { chave: null, possiveis }
+async function lerNotaDaFoto(arquivo, aoAvancar) {
+  const pistas = {};
+  const chave = await lerChaveDaFoto(arquivo, aoAvancar, pistas);
+  return { chave, possiveis: chave || typeof deduzirChaves !== 'function' ? [] : deduzirChaves(pistas) };
 }
 
 // Bipe de leitura, como num leitor de código de barras. O som só pode ser liberado num toque,
@@ -1119,8 +1166,13 @@ function abrirLeitorChave(opcoes = {}) {
       lendoFoto = true;
       estadoOcr.textContent = 'Lendo a foto…';
       try {
-        const chave = await lerChaveDaFoto(arquivo, texto => { estadoOcr.textContent = texto; });
+        const { chave, possiveis } = await lerNotaDaFoto(arquivo, texto => { estadoOcr.textContent = texto; });
+        if (!ativo) return; // a câmera leu (ou foi fechada) enquanto isso
         if (chave) return achou(chave);
+        if (possiveis.length && opcoes.aoDeduzir) {
+          fechar(null);
+          return opcoes.aoDeduzir(possiveis, arquivo);
+        }
         aviso('Não encontrei a chave nessa foto. Tire uma foto mais de perto da etiqueta (código de barras e números '
           + 'nítidos). Foto recebida pelo WhatsApp perde qualidade: prefira a original.', 8000);
       } catch {

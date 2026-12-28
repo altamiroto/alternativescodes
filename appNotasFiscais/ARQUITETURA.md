@@ -116,6 +116,7 @@ números pesa no celular) e um registro por vez, em paralelo com a leitura da pr
   continua possível. A lista e a impressão aceitam notas de outra pessoa que estejam na lista de quem imprime;
 - **bipe** em cada leitura da câmera (agudo = nota nova; dois graves = já lida, só se a nota saiu da
   frente da câmera e voltou). No iPhone, o modo silencioso pode calar o bipe; a vibração fica no Android;
+- **chave deduzida** (etiqueta raspada): "Confirme", com as chaves possíveis para escolher;
 - **foto sem chave:** campo para digitar os 44 números ali mesmo;
 - **falha no envio:** "Tentar de novo";
 - busca no Meu Danfe sem os dados: "Registrada só com a chave" e o motivo.
@@ -223,6 +224,20 @@ O código de barras precisa de uma leitura de perto, e por isso a chave também 
   Se as barras não lerem, a faixa de números logo abaixo de cada código de barras é lida pelo OCR
   12 vezes e a chave sai de uma **votação dígito a dígito** (`votarChave`), que só aceita se no
   máximo poucas posições ficarem em dúvida e uma única combinação fechar o DV.
+- **Chaves possíveis** (`public/js/deducao.js`): etiqueta raspada, em que nem barras nem números saem
+  inteiros. Junta todas as leituras pela metade e calcula as chaves mais prováveis:
+  - acha onde a chave começa em cada leitura (CNPJ válido + modelo) e soma, por posição, a chance de
+    cada número, com peso maior para a leitura que mais combina e para as trocas típicas da tinta
+    falhada (9 lido como 0 é comum; 0 lido como 9, não);
+  - completa o que está raspado com data e protocolo impressos e com as contas da chave (UF, mês, CNPJ, DV);
+  - devolve até 4 chaves. **Nunca registra sozinha:** a pessoa compara com a foto e toca em "Usar esta
+    chave". Os números em que as opções diferem aparecem marcados. Se o CNPJ já é conhecido, mostra o
+    fornecedor e descarta a opção de outra UF (`emitente` em `GET /api/chave/:chave`);
+  - sem uma leitura comprida que confirme, não sugere nada (ruído puro: 3 sugestões em 300 simulações).
+  A leitura também usa recortes **endireitados em tons de cinza** acima e abaixo do código de barras.
+  Etiqueta da Magalu raspada: chave certa em ~12 s; antes, nada em 32 s.
+- **Enviar foto da nota**: direto da galeria, sem abrir a câmera. Na tela inicial (botão e menu
+  "＋ Adicionar"; uma ou várias, abre `/lote` já lendo) e em `/nova`.
 - **🖼️ Foto da galeria** (na tela do leitor), para foto girada e com a etiqueta pequena num canto:
   1. código de barras na foto inteira, na resolução original, e em pedaços ampliados (2×2 e 3×3);
   2. descobre para que lado a foto está (leitura rápida: o lado certo tem mais palavras lidas com
