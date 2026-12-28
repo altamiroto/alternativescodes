@@ -49,13 +49,19 @@
           <button class="btn escolha" type="button" id="btn-pdf">
             <span class="icone">📄</span><span>Tenho o PDF da nota<small>Escolher o arquivo no celular</small></span>
           </button>
+          <button class="btn escolha" type="button" id="btn-foto-nota">
+            <span class="icone">🖼️</span><span>Enviar foto da nota<small>O app acha a chave na foto da etiqueta</small></span>
+          </button>
           <button class="btn escolha" type="button" id="btn-chave">
             <span class="icone">🔢</span><span>Só tenho o código da nota<small>Ler o código de barras ou digitar a chave</small></span>
           </button>
         </div>
         <input type="file" id="arquivo-nota" accept=".pdf,.xml,application/pdf,text/xml,application/xml" multiple hidden>
 
+        <input type="file" id="arquivo-foto-nota" accept="image/*" hidden>
+
         <div id="nota-arquivos"></div>
+        <div id="foto-nota" class="oculto" aria-live="polite"></div>
 
         <div id="painel-chave" class="oculto">
           <button class="btn primario" type="button" id="btn-ler" style="margin-top:12px">
@@ -96,6 +102,7 @@
   </main>
 
   <script src="/js/comum.js"></script>
+  <script src="/js/deducao.js"></script>
   <script src="/js/enviar.js"></script>
 </body>
 </html>

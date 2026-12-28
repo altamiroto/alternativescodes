@@ -8,6 +8,7 @@ const TRILHA = {
   fila: ['feito', '', '', ''],
   lendo: ['feito', 'ativo', '', ''],
   sem_chave: ['feito', 'falha', '', ''],
+  escolher: ['feito', 'aviso', '', ''], // chave deduzida: a pessoa confirma
   conferir: ['feito', 'feito', '', ''],
   conferindo: ['feito', 'feito', 'ativo', ''],
   repetida: ['feito', 'feito', 'aviso', ''],
@@ -20,12 +21,12 @@ const TRILHA = {
 // Grupo de cada estado (para o resumo e a fita de cima)
 const GRUPO = {
   fila: 'andamento', lendo: 'andamento', conferir: 'andamento', conferindo: 'andamento', registrando: 'andamento',
-  sem_chave: 'atencao', erro: 'atencao',
+  sem_chave: 'atencao', escolher: 'atencao', erro: 'atencao',
   repetida: 'ignorada', parcial: 'pronta', pronta: 'pronta', trazida: 'pronta',
 };
 const SELO = {
   fila: 'Na fila', lendo: 'Lendo', conferir: 'Na fila', conferindo: 'Conferindo', registrando: 'Registrando',
-  sem_chave: 'Sem chave', erro: 'Falhou', repetida: 'Repetida',
+  sem_chave: 'Sem chave', escolher: 'Confirme', erro: 'Falhou', repetida: 'Repetida',
   parcial: 'Registrada', pronta: 'Pronta', trazida: 'Na lista',
 };
 const CONCLUIDAS = ['pronta', 'parcial', 'trazida', 'repetida'];
@@ -80,11 +81,14 @@ async function lerProximaFoto() {
   lote.lendo = true;
   mudar(item, 'lendo', 'Procurando o QR code ou o código de barras…');
   try {
-    const chave = await lerChaveDaFoto(item.arquivo, texto => { item.texto = texto; mostrarItem(item); });
+    const { chave, possiveis } = await lerNotaDaFoto(item.arquivo, texto => { item.texto = texto; mostrarItem(item); });
     if (chave) {
       item.chave = chave;
       mudar(item, 'conferir', 'Chave encontrada. Na fila para registrar.');
       enviarProximo();
+    } else if (possiveis.length) {
+      item.possiveis = possiveis;
+      mudar(item, 'escolher');
     } else {
       mudar(item, 'sem_chave', 'Não encontrei a chave nesta foto. Digite os números ou tire uma foto mais de perto.');
     }
@@ -226,15 +230,25 @@ function mostrarItem(item) {
       + `${n.itens?.length ? ` · ${n.itens.length} produto${n.itens.length > 1 ? 's' : ''}` : ''}<br><span>${escapar(item.texto)}</span>`
     : escapar(item.texto);
 
+  if (item.estado === 'escolher') $('.doc-texto', li).innerHTML = textoPossiveis(item.possiveis);
   $('.doc-acoes', li).innerHTML = acoes(item);
+  if (item.estado === 'escolher') {
+    mostrarPossiveis($('.possiveis', li), item.possiveis, chave => {
+      item.chave = chave;
+      mudar(item, 'conferir', 'Chave confirmada. Na fila para registrar.');
+      enviarProximo();
+    });
+  }
   atualizarResumo();
 }
 
 function acoes(item) {
   const remover = `<button class="btn pequeno discreto" type="button" data-acao="remover" data-id="${item.id}">Remover</button>`;
   switch (item.estado) {
+    case 'escolher':
     case 'sem_chave':
-      return `<form class="digitar" data-id="${item.id}">
+      return `${item.estado === 'escolher' ? `<div class="possiveis"></div>
+        <a class="btn pequeno discreto" href="${item.miniatura}" target="_blank">Ver a foto</a>` : ''}<form class="digitar" data-id="${item.id}">
           <input type="text" inputmode="numeric" autocomplete="off" placeholder="44 números da chave" aria-label="Chave de acesso">
           <button class="btn pequeno primario" type="submit">Usar esta chave</button>
         </form>${remover}`;

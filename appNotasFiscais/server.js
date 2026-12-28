@@ -262,7 +262,14 @@ app.get('/api/chave/:chave', rota(async (req, res) => {
      WHERE n.chave = $1 AND n.deleted_at IS NULL ORDER BY n.created_at DESC LIMIT 5`,
     [c]
   );
-  res.json({ valida: true, dados: chave.decompor(c), registros_anteriores: rows });
+  const dados = chave.decompor(c);
+  // fornecedor já conhecido por este CNPJ: ajuda a reconhecer a nota (e um CNPJ é de uma UF só)
+  const { rows: conhecidos } = await db.query(
+    `SELECT emitente_nome AS nome, uf FROM notas
+     WHERE emitente_cnpj = $1 AND emitente_nome IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+    [dados.emitente_cnpj]
+  );
+  res.json({ valida: true, dados, registros_anteriores: rows, emitente: conhecidos[0] || null });
 }));
 
 // ─── Meu Danfe: completar a nota pela chave ──────────

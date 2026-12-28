@@ -423,6 +423,7 @@ input.chave { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 
 /* ─── Minhas notas: adicionar sempre à mão ───────────── */
 .adicionar-topo { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; margin-top: 8px; }
+.adicionar-topo button { grid-column: 1 / -1; }
 .menu-adicionar { position: relative; margin-left: auto; }
 .menu-adicionar summary { list-style: none; white-space: nowrap; }
 .menu-adicionar summary::-webkit-details-marker { display: none; }
@@ -431,12 +432,26 @@ input.chave { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
   background: var(--card); border: 1px solid var(--borda); border-radius: 12px;
   box-shadow: 0 8px 24px rgba(16, 24, 40, .18); overflow: hidden;
 }
-.menu-adicionar .menu a { display: block; padding: 12px 14px; color: var(--texto); text-decoration: none; }
-.menu-adicionar .menu a + a { border-top: 1px solid var(--borda); }
-.menu-adicionar .menu a:hover, .menu-adicionar .menu a:focus-visible { background: var(--primaria-clara); outline: none; }
+.menu-adicionar .menu a, .menu-adicionar .menu button { display: block; width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; padding: 12px 14px; color: var(--texto); text-decoration: none; }
+.menu-adicionar .menu * + a { border-top: 1px solid var(--borda); }
+.menu-adicionar .menu > :hover, .menu-adicionar .menu > :focus-visible { background: var(--primaria-clara); outline: none; }
 .menu-adicionar .menu small { display: block; color: var(--suave); font-size: 13px; }
 @media (max-width: 520px) { .topo .marca-nome { display: none; } }
 .lista-topo { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; }
 .lista-topo #explica-filtro { margin: 0; flex: 1 1 220px; }
 .lista-topo #lista-nova { flex: none; }
 .folha-arquivo .dica-salvar { margin: 6px 0 0; }
+
+/* ─── Foto da nota e chaves possíveis ─────────────────── */
+.foto-nota { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.foto-nota img { display: block; width: 64px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid var(--borda); }
+.foto-nota-texto { margin: 0; font-size: 15px; line-height: 1.4; }
+.lendo .foto-nota-texto::after { content: ''; display: block; height: 4px; margin-top: 8px; border-radius: 2px; background: linear-gradient(90deg, var(--borda) 30%, var(--primaria) 50%, var(--borda) 70%) 0 / 300% 100%; animation: lendo-foto 1.4s linear infinite; }
+@keyframes lendo-foto { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { .lendo .foto-nota-texto::after { animation: none; } }
+.possiveis { width: 100%; }
+.possivel { border: 1px solid var(--borda); border-radius: 12px; padding: 12px; margin-top: 10px; background: var(--card); }
+.possivel-selo { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--ok-clara); color: var(--ok); }
+.possivel-chave { margin: 6px 0; font: 15px/1.6 var(--mono); word-spacing: -.1em; overflow-wrap: anywhere; }
+.possivel-chave mark { background: var(--aviso-clara); color: var(--aviso); font-weight: 700; border-radius: 2px; }
+.possivel-dados { margin: 0 0 10px; font-size: 14px; line-height: 1.4; }
